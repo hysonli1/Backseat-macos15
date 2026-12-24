@@ -24,6 +24,8 @@ import kotlin.math.abs
  * - [Command.Mouse] / [Command.Scroll] / [Command.Click] 优先走 WebSocket，发送失败（未连接、队列满）时回退
  *   [BackseatApi] 的 HTTP 接口；HTTP 回退期间状态文案带“（HTTP 回退）”；
  * - [Command.Down] / [Command.Up] / [Command.Zoom] / [Command.Fling] 仅 WebSocket 支持，断开时丢弃，不做 HTTP 回退；
+ * - 三/四指轻扫（[multiFinger]）：按键优先走 WS 的 key 帧，断开时回退 HTTP `/api/key`；
+ *   打开 App（`app:` 前缀，Mac 端仅允许 Mission Control / Apps）仅 WebSocket 支持，断开时通过 onError 提示；
  * - 长按拖拽按下后（[mouseDown]）到抬起（[mouseUp]）之间，移动帧与 up 只走 WebSocket：
  *   如果此时连接断开，不会回退 HTTP（避免没有按下按钮就移动指针，或让 Mac 一直处于按下状态）。
  *   连接断开期间即使是手势层晚一步才发现，[Command.Down] 过但未发出 [Command.Up]，重连成功后会先补发一次 `up`，
@@ -50,6 +52,8 @@ internal class TrackpadInputSender(
         data class Fling(val dx: Int, val dy: Int) : Command
         data object Down : Command
         data object Up : Command
+        data class Key(val key: String) : Command
+        data class OpenApp(val app: String) : Command
     }
 
     private val lock = Any()
@@ -166,6 +170,26 @@ internal class TrackpadInputSender(
                     onStatus("结束拖拽")
                 }
             }
+
+            is Command.Key -> {
+                // 三/四指轻扫的按键动作：WS 已连接优先走 WS 的 key 帧，断开时回退 HTTP /api/key。
+                val label = "快捷键：${command.key}"
+                if (socketSend(MultiFingerSocketProtocol.key(command.key))) {
+                    onStatus(label)
+                } else {
+                    api.key(host, port, token, command.key)
+                    onStatus("$label（HTTP 回退）")
+                }
+            }
+
+            is Command.OpenApp -> {
+                // 打开 Mac 系统界面（如调度中心）没有 HTTP 接口，只能走 WebSocket 的 open 帧。
+                if (socketSend(MultiFingerSocketProtocol.open(command.app))) {
+                    onStatus("打开 ${command.app}")
+                } else {
+                    onError("打开「${command.app}」需要 WebSocket 连接")
+                }
+            }
         }
     }
 
@@ -265,6 +289,24 @@ internal class TrackpadInputSender(
                     dx = dx.coerceIn(-InputSocketProtocol.MAX_DELTA, InputSocketProtocol.MAX_DELTA),
                     dy = dy.coerceIn(-InputSocketProtocol.MAX_DELTA, InputSocketProtocol.MAX_DELTA),
                 ),
+            )
+        }
+    }
+
+    /**
+     * 三/四指轻扫：先把未发出的移动帧入队，再按 FIFO 发送按键或打开 App。
+     * 按键在 WS 断开时回退 HTTP `/api/key`；打开 App 仅 WebSocket 支持（Mac 端只允许 Mission Control / Apps）。
+     */
+    fun multiFinger(command: MultiFingerCommand) {
+        synchronized(lock) {
+            if (closed) return
+            cancelFlushLocked()
+            enqueueMotionLocked(force = true)
+            queue.trySend(
+                when (command) {
+                    is MultiFingerCommand.Key -> Command.Key(command.key)
+                    is MultiFingerCommand.OpenApp -> Command.OpenApp(command.app)
+                },
             )
         }
     }

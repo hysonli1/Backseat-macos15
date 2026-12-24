@@ -32,31 +32,42 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.backseat.android.data.AppSettingsState
 import dev.backseat.android.data.BackseatApi
 import dev.backseat.android.data.InputSocketClient
 import dev.backseat.android.data.InputSocketProtocol
 import dev.backseat.android.data.InputSocketState
+import dev.backseat.android.data.rememberAppSettings
+import java.util.Locale
 
 /**
  * 触控板 feature（v2：WebSocket 8788 低延迟通道 + HTTP 8787 回退）：
  *
  * - 单指移动指针、轻点单击 / 连点双击三击、两指轻点右键（WS 优先，断线 HTTP 回退）；
- * - 两指滚动（自然滚动方向；WS 可用时松手带 fling 惯性；断线 HTTP 回退）；
+ * - 两指滚动（自然滚动方向；灵敏度来自 AppSettings.scrollSensitivity；WS 可用时松手带 fling 惯性；断线 HTTP 回退）；
  * - 长按 0.45 秒后拖动 = 按住拖拽（down / mouse / up），断线时禁用并提示；
  * - 两指捏合 = 缩放（zoom，张开放大），断线时禁用并提示；
- * - 三指及以上不响应。
+ * - 三/四指轻扫：读取 AppSettings.threeFingerAction / fourFingerAction，`keyFor(SwipeDirection)` 得到
+ *   `app:`（WS 的 open，如 Mission Control）或 `/api/key` 键名；仅 WS 连接时支持 open，按键动作断线回退 HTTP；
+ *   OFF（或该方向无映射）时消费事件但不发送任何动作；五指及以上忽略；
+ * - 鼠标灵敏度、滚动灵敏度、触觉反馈实时读取 AppSettings（rememberAppSettings + collectAsStateWithLifecycle），
+ *   设置页改完立即生效，不会因为设置变化而重启进行中的手势（手势协程用 rememberUpdatedState 读最新快照）。
  *
  * 只依赖 [BackseatApi] 与新建的 [InputSocketClient]；不持有、也不修改任何共享状态。
  * 进入界面时建立 WebSocket（端口 = 传入的 HTTP 端口 + 1，默认 8788），离开或切换连接时
@@ -76,6 +87,21 @@ fun TrackpadScreen(
     val scope = rememberCoroutineScope()
     val taps = remember { TapTracker() }
     val inspection = LocalInspectionMode.current
+    val haptic = LocalHapticFeedback.current
+
+    // 设置读取：AppSettings.state 变化会触发重组，再通过 rememberUpdatedState 送进手势协程。
+    val settingsState: AppSettingsState = rememberTrackpadSettingsState(inspection)
+    val latestSettings by rememberUpdatedState(settingsState)
+    val onHaptic: (TrackpadHaptic) -> Unit = remember(haptic) {
+        { event ->
+            when (event) {
+                TrackpadHaptic.TOUCH_DOWN, TrackpadHaptic.TAP ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                TrackpadHaptic.LONG_PRESS, TrackpadHaptic.ACTION, TrackpadHaptic.CANCEL ->
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
+        }
+    }
 
     // 连接参数变化时重置状态（旧 sender/socket 会在 DisposableEffect 里被关闭）。
     var lastStatus by remember(api, host, port, token) { mutableStateOf("就绪") }
@@ -141,7 +167,7 @@ fun TrackpadScreen(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "单指移动 · 轻点单击 · 长按拖拽 · 双指滚动/捏合 · 双指轻点右键",
+                    text = "单指移动 · 轻点单击 · 长按拖拽 · 双指滚动/捏合 · 双指轻点右键 · 三/四指轻扫",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -195,7 +221,12 @@ fun TrackpadScreen(
                 .then(
                     if (enabled) {
                         Modifier.pointerInput(sender, taps) {
-                            detectTrackpadGestures(sender, taps)
+                            detectTrackpadGestures(
+                                sender = sender,
+                                taps = taps,
+                                settings = { latestSettings },
+                                onHaptic = onHaptic,
+                            )
                         }
                     } else {
                         Modifier
@@ -234,8 +265,10 @@ fun TrackpadScreen(
                 Text(
                     text = when {
                         !enabled -> "先配对并连接 Mac，再使用触控板"
-                        wsReady -> "单指移动指针，轻点单击\n按住 0.45 秒后拖动 = 拖拽\n两指滑动滚动，捏合缩放\n两指轻点 = 右键"
-                        else -> "单指移动 / 单击、双指滚动、双指轻点右键\n当前走 HTTP 回退（延迟略高）"
+                        wsReady -> "单指移动指针，轻点单击\n按住 0.45 秒后拖动 = 拖拽\n两指滑动滚动，捏合缩放\n两指轻点 = 右键\n" +
+                            "三指轻扫：${settingsState.threeFingerAction.label}\n四指轻扫：${settingsState.fourFingerAction.label}"
+                        else -> "单指移动 / 单击、双指滚动、双指轻点右键\n当前走 HTTP 回退（延迟略高）\n" +
+                            "三指轻扫：${settingsState.threeFingerAction.label}\n四指轻扫：${settingsState.fourFingerAction.label}"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -244,7 +277,7 @@ fun TrackpadScreen(
                 )
                 if (enabled && !wsReady) {
                     Text(
-                        text = "按住拖拽 / 捏合缩放 / 惯性：等待 WebSocket 连接后可用",
+                        text = "按住拖拽 / 捏合缩放 / 惯性 / 打开 App：等待 WebSocket 连接后可用\n三/四指快捷键仍可走 HTTP 回退",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         textAlign = TextAlign.Center,
@@ -269,6 +302,13 @@ fun TrackpadScreen(
                     color = MaterialTheme.colorScheme.error,
                 )
             }
+            Text(
+                text = "当前设置：鼠标灵敏度 ${formatSensitivity(settingsState.mouseSensitivity)}× · " +
+                    "滚动灵敏度 ${formatSensitivity(settingsState.scrollSensitivity)}× · " +
+                    "触觉反馈${if (settingsState.hapticEnabled) "已开启" else "已关闭"}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         Row(
@@ -279,6 +319,7 @@ fun TrackpadScreen(
                 onClick = {
                     val state = taps.next(SystemClock.uptimeMillis())
                     sender.click(right = false, state = state)
+                    if (latestSettings.hapticEnabled) onHaptic(TrackpadHaptic.TAP)
                 },
                 enabled = enabled,
                 modifier = Modifier
@@ -291,6 +332,7 @@ fun TrackpadScreen(
                 onClick = {
                     taps.reset()
                     sender.click(right = true, state = 1)
+                    if (latestSettings.hapticEnabled) onHaptic(TrackpadHaptic.TAP)
                 },
                 enabled = enabled,
                 modifier = Modifier
@@ -303,13 +345,25 @@ fun TrackpadScreen(
 
         Text(
             text = "手势：长按 0.45 秒后移动 = 拖拽；两指滑动 = 滚动（WS 下松手带惯性）；" +
-                "两指捏合 = 缩放（张开放大）；双指轻点 = 右键。三指及以上不响应。" +
-                "WebSocket 断开时自动回退 HTTP（仅移动 / 滚动 / 点击），拖拽、缩放、惯性禁用。",
+                "两指捏合 = 缩放（张开放大）；双指轻点 = 右键；三指 / 四指轻扫按上方设置触发（默认三指切换桌面，四指关闭）。" +
+                "WebSocket 断开时自动回退 HTTP（仅移动 / 滚动 / 点击 / 三、四指快捷键），拖拽、缩放、惯性、打开 App 禁用。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
+
+/** 触控板界面的设置快照：真实运行时来自 AppSettings.state（设置变化实时重组），Preview 用默认值避免依赖存储。 */
+@Composable
+private fun rememberTrackpadSettingsState(inspection: Boolean): AppSettingsState {
+    if (inspection) return remember { AppSettingsState() }
+    val appSettings = rememberAppSettings()
+    val state by appSettings.state.collectAsStateWithLifecycle()
+    return state
+}
+
+/** 灵敏度显示：保留一位小数（设置 Slider 为 0.1 步进）。 */
+private fun formatSensitivity(value: Float): String = String.format(Locale.US, "%.1f", value)
 
 /** 把 WebSocket 连接状态转成给用户看的一行说明。 */
 private fun socketStatusText(state: InputSocketState, httpPort: Int, enabled: Boolean): String {
@@ -317,7 +371,8 @@ private fun socketStatusText(state: InputSocketState, httpPort: Int, enabled: Bo
     return when (state) {
         InputSocketState.Idle -> "WebSocket 尚未连接（端口 ${InputSocketProtocol.socketPort(httpPort)}）"
         InputSocketState.Connecting -> "WebSocket 连接中…（端口 ${InputSocketProtocol.socketPort(httpPort)}）"
-        is InputSocketState.Connected -> "WebSocket 已连接（端口 ${state.socketPort}）· 低延迟通道，拖拽/缩放/惯性可用"
+        is InputSocketState.Connected ->
+            "WebSocket 已连接（端口 ${state.socketPort}）· 低延迟通道，拖拽/缩放/惯性/三、四指可用"
         is InputSocketState.Disconnected -> {
             val reason = state.reason?.let { "：$it" }.orEmpty()
             val retry = if (state.retryInMs > 0L) {
@@ -325,9 +380,9 @@ private fun socketStatusText(state: InputSocketState, httpPort: Int, enabled: Bo
             } else {
                 ""
             }
-            "WebSocket 未连接$reason$retry · HTTP 回退中，拖拽/缩放/惯性暂不可用"
+            "WebSocket 未连接$reason$retry · HTTP 回退中，拖拽/缩放/惯性/打开 App 暂不可用"
         }
-        InputSocketState.Closed -> "WebSocket 已关闭 · HTTP 回退中，拖拽/缩放/惯性暂不可用"
+        InputSocketState.Closed -> "WebSocket 已关闭 · HTTP 回退中，拖拽/缩放/惯性/打开 App 暂不可用"
     }
 }
 

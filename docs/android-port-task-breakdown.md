@@ -50,12 +50,19 @@
 - **自动化测试**：`app/src/test` 7 个测试类、66 个 JUnit 用例全部通过（`./gradlew :app:testDebugUnitTest`）；`scripts/android-smoke.sh` 支持安装/冷启动/关键文本/tab 遍历，QA 子代理已在真机跑通默认和 `--walk-tabs`。新增 `TESTING.md`。
 - 深色主题切换测试后手机 USB 暂时掉线，主题模式可能仍停在「深色」；可在设置 → 外观改回「跟随系统」。
 
+### 第四波并行/集成（2026-12-24 晚）
+
+- **平板/宽屏**：`ui/responsive/BackseatResponsiveLayout.kt` + MainActivity 重构（tablet-ui 子代理）：`<720dp` 手机底部 5 tab；`720–999dp` 左侧 5 tab 栏 + 单内容；`>=1000dp` 真正双栏——左栏固定语音/状态/说话/按键/短语/Mac 输入框，右栏为触控板/审批/收件箱/设置次级 tab（当前 tab 为语音时默认触控板），各栏独立滚动；`rememberSaveable` 保留 tab 状态。通知点击深链（`EXTRA_OPEN_TAB == approvals` / `EXTRA_APPROVAL_ID`）切审批 tab 已接入 `onCreate`/`onNewIntent`。**未真机/平板验证**（手机 USB 未连接），仅编译通过。
+- **设置接入触控板**：`feature/trackpad/`（settings-wire 子代理）读取 `AppSettings`：鼠标/滚动灵敏度实时作用于手势，触觉开关作用于落指/点击/拖拽中断/三指四指反馈；新增三/四指轻扫：`MultiFingerAction` SPACES/PAGES 通过 WS `open`（仅 Mission Control/Apps）或 key/`/api/key`，OFF 不动作；WS 断开时 key 回退 HTTP、open 报可读错误。保留 v2 单/双指、拖拽、缩放、fling。未真机验证多指。
+- **极致语音模式**：`feature/voicemode/`（voice-mode 子代理）提供 `VoiceModeScreen`：极简顶部连接/前台 App/退出，底部 52% 高度大按住说话按钮，上滑取消区（进度/取消确认）、录音计时/波形、已发送/错误卡；宽屏双栏式排版；复用 `Modifier.talkGesture` 与 `onCancelTalk`。MainActivity 顶栏新增「语音模式」入口；系统返回键退出语音页。**未真机验证**。
+- **应用图标**：新增珊瑚橙底 + 白色麦克风 adaptive launcher icon（`res/mipmap-anydpi-v26/ic_launcher.xml`、`res/drawable/ic_launcher_foreground.xml`、`res/values/colors.xml`），Manifest 设置 `android:icon/roundIcon`。
+- 测试：`./gradlew :app:assembleDebug :app:testDebugUnitTest` 通过（7 类 66 用例）。
+
 ### 尚未开始 / 下一步
 
-- 平板双栏/大屏触控板专项布局、极简语音模式、iOS 视觉对齐还没做。
-- 真机待验收：长按拖拽/捏合/惯性、逐键、Mac 输入框写回、短语发送、离线语音识别、麦克风测试录音、目标 App 切换、平板设备、真正的后台/息屏说话、通知动作/磁贴。
-- 灵敏度/三指四指/触觉设置接入实际手势；目标 App 对话框初始值读取 `AppSettings`、通知深链、设置持久化细节；断线重连细节；发布签名/图标。
-- Robolectric/Compose 仪器测试、Android 12/14/16 与平板矩阵还没补。
+- 真机待验收：第四波平板双栏/旋转、极致语音模式入口与手势、三/四指触控、灵敏度/触觉实际效果、通知点击深链、应用图标；以及前几波待验收项（拖拽/缩放/惯性、逐键、输入框写回、短语发送、离线语音、麦克风测试录音、目标 App 切换、后台/息屏说话、通知内联动作、磁贴）。
+- iOS 视觉对齐还没有完全做：主屏仍是 tab 式而 iOS 是单页，默认也还没有进入极致语音模式；触控板/审批还更 Material 化。
+- 断线重连细节、通知内联动作、快捷设置磁贴真机添加、发布签名配置、更多 Robolectric/Compose 仪器测试还没做。
 
 ## 1. 移植边界
 

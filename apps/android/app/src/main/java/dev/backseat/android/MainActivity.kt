@@ -1,10 +1,12 @@
 package dev.backseat.android
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -14,7 +16,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -56,7 +57,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,6 +87,8 @@ import dev.backseat.android.feature.target.TargetPickerDialog
 import dev.backseat.android.feature.talk.rememberTalkGestureState
 import dev.backseat.android.feature.talk.talkGesture
 import dev.backseat.android.feature.trackpad.TrackpadScreen
+import dev.backseat.android.feature.voicemode.VoiceModeScreen
+import dev.backseat.android.ui.responsive.BackseatAdaptiveLayout
 import dev.backseat.android.ui.theme.BackseatTheme
 import dev.backseat.android.ui.theme.SettingsAppearanceSection
 import dev.backseat.android.ui.theme.SettingsControlsSection
@@ -93,16 +98,51 @@ import kotlinx.coroutines.flow.collect
 class MainActivity : ComponentActivity() {
     private val viewModel: BackseatViewModel by viewModels()
 
+    // 审批通知深链（可选）：onCreate 首次启动或 onNewIntent 时产生一次请求，由 MainScreen 消费。
+    private var deepLinkRequest by mutableStateOf<MainDeepLink?>(null)
+    private var nextDeepLinkRequestId = 0
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 旋转 / 进程重建走 rememberSaveable 恢复已选 tab，不重放旧 Intent 的深链。
+        if (savedInstanceState == null) {
+            deepLinkRequest = parseDeepLink(intent)
+        }
         enableEdgeToEdge()
         setContent {
             val appSettings = rememberAppSettings()
             val appearance by appSettings.state.collectAsStateWithLifecycle()
             BackseatTheme(themeMode = appearance.themeMode) {
-                BackseatApp(viewModel)
+                BackseatApp(
+                    vm = viewModel,
+                    deepLink = deepLinkRequest,
+                    onDeepLinkConsumed = { requestId ->
+                        if (deepLinkRequest?.requestId == requestId) {
+                            deepLinkRequest = null
+                        }
+                    },
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        parseDeepLink(intent)?.let { deepLinkRequest = it }
+    }
+
+    /**
+     * 读取审批通知的点击 Intent：BackseatNotifications 会带 EXTRA_OPEN_TAB=approvals
+     * 或 EXTRA_APPROVAL_ID。只负责切到「审批」tab，具体审批条目仍由 /api/state 轮询。
+     */
+    private fun parseDeepLink(intent: Intent?): MainDeepLink? {
+        if (intent == null) return null
+        val openTab = intent.getStringExtra(BackseatNotifications.EXTRA_OPEN_TAB)
+        val approvalId = intent.getStringExtra(BackseatNotifications.EXTRA_APPROVAL_ID)
+        if (openTab != BackseatNotifications.TAB_APPROVALS && approvalId.isNullOrBlank()) return null
+        nextDeepLinkRequestId += 1
+        return MainDeepLink(tab = MainTab.APPROVALS, requestId = nextDeepLinkRequestId)
     }
 }
 
@@ -114,14 +154,45 @@ private enum class MainTab(val label: String) {
     SETTINGS("设置"),
 }
 
+/** 一次待消费的界面深链请求；requestId 让 onNewIntent 重复打开审批时也能重新触发。 */
+private data class MainDeepLink(val tab: MainTab, val requestId: Int)
+
+/** EXPANDED 双栏右侧可选的次级 tab（语音固定在左栏，不在此列）。 */
+private val secondaryTabs: List<MainTab> = listOf(
+    MainTab.TRACKPAD,
+    MainTab.APPROVALS,
+    MainTab.INBOX,
+    MainTab.SETTINGS,
+)
+
+private const val TALK_PANE_STATE_KEY = "pane:talk"
+
+/** 语音 pane 与右栏 / 单栏的次级 pane 使用同一套 SaveableStateHolder 键，互不重复。 */
+private fun tabPaneStateKey(tab: MainTab): String =
+    if (tab == MainTab.TALK) TALK_PANE_STATE_KEY else "pane:${tab.name}"
+
+/** 单栏 / 侧栏选到「语音」时右栏默认触控板；次级 tab 永远不是语音。 */
+private fun MainTab.asSecondaryTab(): MainTab =
+    if (this == MainTab.TALK) MainTab.TRACKPAD else this
+
 @Composable
-private fun BackseatApp(vm: BackseatViewModel) {
+private fun BackseatApp(
+    vm: BackseatViewModel,
+    deepLink: MainDeepLink?,
+    onDeepLinkConsumed: (Int) -> Unit,
+) {
     val state by vm.ui.collectAsStateWithLifecycle()
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         if (state.screen == AppScreen.PAIR) {
             PairScreen(state, vm)
         } else {
-            MainScreen(state, vm)
+            MainScreen(
+                state = state,
+                vm = vm,
+                initialTab = deepLink?.tab ?: MainTab.TALK,
+                deepLink = deepLink,
+                onDeepLinkConsumed = onDeepLinkConsumed,
+            )
         }
     }
 }
@@ -304,7 +375,13 @@ private fun PairScreen(state: AppUiState, vm: BackseatViewModel) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MainScreen(state: AppUiState, vm: BackseatViewModel) {
+private fun MainScreen(
+    state: AppUiState,
+    vm: BackseatViewModel,
+    initialTab: MainTab,
+    deepLink: MainDeepLink?,
+    onDeepLinkConsumed: (Int) -> Unit,
+) {
     val context = LocalContext.current
     var hasMicPermission by remember {
         mutableStateOf(
@@ -329,11 +406,61 @@ private fun MainScreen(state: AppUiState, vm: BackseatViewModel) {
     }
 
     val appSettings = rememberAppSettings()
-    var tab by rememberSaveable { mutableStateOf(MainTab.TALK) }
-    var showTargetPicker by remember { mutableStateOf(false) }
-    var showMicTest by remember { mutableStateOf(false) }
-    var currentTarget by remember { mutableStateOf(appSettings.snapshot().targetAppBundle) }
+    var tab by rememberSaveable { mutableStateOf(initialTab) }
+    // EXPANDED 时右栏当前次级 tab；与 tab 分开保存，默认值来自首次 tab（语音 → 触控板）。
+    var rightTab by rememberSaveable { mutableStateOf(initialTab.asSecondaryTab()) }
+    // 每个 tab 面板按固定 key 交给 SaveableStateHolder，切走再切回时恢复内部 rememberSaveable 状态。
+    val paneStateHolder = rememberSaveableStateHolder()
+    var showTargetPicker by rememberSaveable { mutableStateOf(false) }
+    var showMicTest by rememberSaveable { mutableStateOf(false) }
+    var voiceMode by rememberSaveable { mutableStateOf(false) }
+    var currentTarget by rememberSaveable { mutableStateOf(appSettings.snapshot().targetAppBundle) }
     val port = state.port.toIntOrNull() ?: 8787
+    val requestMicPermission: () -> Unit = {
+        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    fun selectTab(next: MainTab) {
+        tab = next
+        rightTab = next.asSecondaryTab()
+    }
+
+    // 双栏右栏只能选次级 tab；同时同步单 tab 状态，旋回竖屏 / 手机时仍停留在正在看的页。
+    fun selectSecondaryTab(next: MainTab) {
+        if (next == MainTab.TALK) return
+        tab = next
+        rightTab = next
+    }
+
+    // 审批通知深链：首次启动直接以审批为初始 tab；运行中 onNewIntent 通过 requestId 再触发。
+    LaunchedEffect(deepLink?.requestId) {
+        val request = deepLink ?: return@LaunchedEffect
+        voiceMode = false
+        tab = request.tab
+        rightTab = request.tab.asSecondaryTab()
+        onDeepLinkConsumed(request.requestId)
+    }
+
+    BackHandler(enabled = voiceMode) { voiceMode = false }
+
+    if (voiceMode) {
+        VoiceModeScreen(
+            connected = state.connected,
+            recording = state.recording,
+            frontApp = state.frontApp,
+            status = state.status,
+            lastText = state.lastText,
+            error = state.error,
+            hasMicPermission = hasMicPermission,
+            remote = state.remote,
+            onRequestPermission = requestMicPermission,
+            onStartTalk = vm::startTalk,
+            onStopTalk = vm::stopTalk,
+            onCancelTalk = vm::cancelTalk,
+            onExit = { voiceMode = false },
+        )
+        return
+    }
 
     if (showTargetPicker) {
         TargetPickerDialog(
@@ -370,9 +497,7 @@ private fun MainScreen(state: AppUiState, vm: BackseatViewModel) {
                 port = port,
                 token = state.token,
                 hasPermission = hasMicPermission,
-                onRequestPermission = {
-                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                },
+                onRequestPermission = requestMicPermission,
                 modifier = Modifier.padding(padding).fillMaxSize(),
             )
         }
@@ -386,57 +511,84 @@ private fun MainScreen(state: AppUiState, vm: BackseatViewModel) {
                 title = { Text("Backseat", fontWeight = FontWeight.Bold) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 actions = {
+                    TextButton(onClick = { voiceMode = true }) { Text("语音模式") }
                     TextButton(onClick = vm::disconnect) { Text("退出") }
                 },
             )
         },
     ) { padding ->
-        BoxWithConstraints(
-            modifier = Modifier
-                .padding(padding)
-                .fillMaxSize(),
-        ) {
-            val wide = maxWidth >= 720.dp
-            if (wide) {
-                Row(Modifier.fillMaxSize()) {
-                    SideTabBar(tab, state.pendingApprovals) { tab = it }
-                    Box(Modifier.weight(1f).fillMaxHeight()) {
-                        MainTabContent(
-                            tab = tab,
-                            state = state,
-                            vm = vm,
-                            port = port,
-                            hasMicPermission = hasMicPermission,
-                            requestMicPermission = {
-                                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            },
-                            currentTarget = currentTarget,
-                            onPickTarget = { showTargetPicker = true },
-                            onShowMicTest = { showMicTest = true },
-                        )
-                    }
-                }
-            } else {
-                Column(Modifier.fillMaxSize()) {
-                    Box(Modifier.weight(1f).fillMaxWidth()) {
-                        MainTabContent(
-                            tab = tab,
-                            state = state,
-                            vm = vm,
-                            port = port,
-                            hasMicPermission = hasMicPermission,
-                            requestMicPermission = {
-                                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            },
-                            currentTarget = currentTarget,
-                            onPickTarget = { showTargetPicker = true },
-                            onShowMicTest = { showMicTest = true },
-                        )
-                    }
-                    CompactTabBar(tab, state.pendingApprovals) { tab = it }
-                }
-            }
+        // 单栏 / 右栏共用的 tab 内容 lambda，避免手机与平板各维护一份参数接线。
+        val tabContent: @Composable (MainTab) -> Unit = { selectedTab ->
+            MainTabContent(
+                tab = selectedTab,
+                state = state,
+                vm = vm,
+                port = port,
+                hasMicPermission = hasMicPermission,
+                requestMicPermission = requestMicPermission,
+                currentTarget = currentTarget,
+                onPickTarget = { showTargetPicker = true },
+                onShowMicTest = { showMicTest = true },
+            )
         }
+        BackseatAdaptiveLayout(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = padding,
+            compactBottomBar = {
+                CompactTabBar(
+                    tab = tab,
+                    pending = state.pendingApprovals,
+                    onSelect = { next -> selectTab(next) },
+                )
+            },
+            sideTabBar = {
+                SideTabBar(
+                    tab = tab,
+                    pending = state.pendingApprovals,
+                    onSelect = { next -> selectTab(next) },
+                )
+            },
+            singlePane = {
+                SavedPane(paneStateHolder, tabPaneStateKey(tab)) {
+                    tabContent(tab)
+                }
+            },
+            talkPane = {
+                SavedPane(paneStateHolder, TALK_PANE_STATE_KEY) {
+                    TalkTab(
+                        state = state,
+                        vm = vm,
+                        hasMicPermission = hasMicPermission,
+                        requestMicPermission = requestMicPermission,
+                    )
+                }
+            },
+            secondaryTabBar = {
+                SecondaryTabBar(
+                    selected = rightTab.asSecondaryTab(),
+                    pending = state.pendingApprovals,
+                    onSelect = { next -> selectSecondaryTab(next) },
+                )
+            },
+            secondaryPane = {
+                val activeRightTab = rightTab.asSecondaryTab()
+                SavedPane(paneStateHolder, tabPaneStateKey(activeRightTab)) {
+                    tabContent(activeRightTab)
+                }
+            },
+        )
+    }
+}
+
+/** 用 [SaveableStateHolder] 包住一个 tab 面板，切走再切回时恢复其内部 rememberSaveable 状态。 */
+@Composable
+private fun SavedPane(
+    holder: SaveableStateHolder,
+    key: String,
+    content: @Composable () -> Unit,
+) {
+    holder.SaveableStateProvider(key = key) {
+        content()
     }
 }
 
@@ -474,9 +626,32 @@ private fun MainTabContent(
     }
 }
 
-@Composable
 private fun tabLabel(tab: MainTab, pending: Int): String =
     if (tab == MainTab.APPROVALS && pending > 0) "${tab.label}($pending)" else tab.label
+
+/** 三种 tab 栏共用的按钮样式：选中用 tonal 填充，未选中用文字按钮。 */
+@Composable
+private fun TabBarButton(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 4.dp),
+) {
+    if (selected) {
+        FilledTonalButton(
+            onClick = onClick,
+            modifier = modifier,
+            contentPadding = contentPadding,
+        ) { Text(label, maxLines = 1) }
+    } else {
+        TextButton(
+            onClick = onClick,
+            modifier = modifier,
+            contentPadding = contentPadding,
+        ) { Text(label, maxLines = 1) }
+    }
+}
 
 @Composable
 private fun CompactTabBar(tab: MainTab, pending: Int, onSelect: (MainTab) -> Unit) {
@@ -491,19 +666,13 @@ private fun CompactTabBar(tab: MainTab, pending: Int, onSelect: (MainTab) -> Uni
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             MainTab.values().forEach { item ->
-                if (item == tab) {
-                    FilledTonalButton(
-                        onClick = { onSelect(item) },
-                        modifier = Modifier.weight(1f).height(46.dp),
-                        contentPadding = PaddingValues(horizontal = 2.dp),
-                    ) { Text(tabLabel(item, pending), maxLines = 1) }
-                } else {
-                    TextButton(
-                        onClick = { onSelect(item) },
-                        modifier = Modifier.weight(1f).height(46.dp),
-                        contentPadding = PaddingValues(horizontal = 2.dp),
-                    ) { Text(tabLabel(item, pending), maxLines = 1) }
-                }
+                TabBarButton(
+                    label = tabLabel(item, pending),
+                    selected = item == tab,
+                    onClick = { onSelect(item) },
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    contentPadding = PaddingValues(horizontal = 2.dp),
+                )
             }
         }
     }
@@ -523,19 +692,42 @@ private fun SideTabBar(tab: MainTab, pending: Int, onSelect: (MainTab) -> Unit) 
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             MainTab.values().forEach { item ->
-                if (item == tab) {
-                    FilledTonalButton(
-                        onClick = { onSelect(item) },
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                        contentPadding = PaddingValues(horizontal = 4.dp),
-                    ) { Text(tabLabel(item, pending), maxLines = 1) }
-                } else {
-                    TextButton(
-                        onClick = { onSelect(item) },
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                        contentPadding = PaddingValues(horizontal = 4.dp),
-                    ) { Text(tabLabel(item, pending), maxLines = 1) }
-                }
+                TabBarButton(
+                    label = tabLabel(item, pending),
+                    selected = item == tab,
+                    onClick = { onSelect(item) },
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * EXPANDED 双栏右栏的次级 tab 栏（触控板 / 审批 / 收件箱 / 设置，不含语音）。
+ * 竖屏旋回 720–999dp 时，右侧所选 tab 直接变成单栏 tab 的当前选择。
+ */
+@Composable
+private fun SecondaryTabBar(selected: MainTab, pending: Int, onSelect: (MainTab) -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            secondaryTabs.forEach { item ->
+                TabBarButton(
+                    label = tabLabel(item, pending),
+                    selected = item == selected,
+                    onClick = { onSelect(item) },
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    contentPadding = PaddingValues(horizontal = 2.dp),
+                )
             }
         }
     }

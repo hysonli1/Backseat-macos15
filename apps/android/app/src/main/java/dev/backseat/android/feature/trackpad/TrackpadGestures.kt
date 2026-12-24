@@ -8,17 +8,14 @@ import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.unit.dp
+import dev.backseat.android.data.AppSettingsState
 import dev.backseat.android.data.InputSocketProtocol
+import dev.backseat.android.data.SwipeDirection
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
-
-/** 单指位移 → 指针位移的灵敏度：手指移动 1px，Mac 指针移动约 1.5px。 */
-internal const val MOUSE_GAIN = 1.5f
-
-/** 双指位移 → 滚动的增益（与 iOS 端一致）。 */
-internal const val SCROLL_GAIN = 1.6f
 
 /** 双指捏合 → 缩放的增益（与 iOS 端一致）：两指距离增大 1px，zoom 量约 1.2。 */
 internal const val ZOOM_GAIN = 1.2f
@@ -33,7 +30,7 @@ internal const val TAP_MAX_DURATION_MS = 350L
 internal const val LONG_PRESS_DRAG_MS = 450L
 
 /**
- * 松手惯性：取手指速度的 30%（与 iOS 端一致），再乘 [SCROLL_GAIN] 换向。
+ * 松手惯性：取手指速度的 30%（与 iOS 端一致），再乘滚动灵敏度换向。
  * Mac 端收到 fling 后用约 90ms 时间常数平滑减速。
  */
 internal const val FLING_VELOCITY_FACTOR = 0.3f
@@ -41,11 +38,17 @@ internal const val FLING_VELOCITY_FACTOR = 0.3f
 /** 松手前多久内还有移动才算“还在动”，停住再抬手不产生惯性。 */
 internal const val FLING_LIVE_WINDOW_MS = 80L
 
+/** 三/四指轻扫的触发距离（指心累计位移，单位 dp）：超过它才触发一次动作。 */
+internal const val MULTI_FINGER_SWIPE_THRESHOLD_DP = 40f
+
 /** 捏合 / 滚动判定系数：两指间距变化明显大于整体平移才算捏合（与 iOS 端一致）。 */
 private const val PINCH_DOMINANCE = 1.3f
 
 /** Mac 的 `click.state` 取值上限（服务端会 clamp 到 1..3）。 */
 private const val MAX_CLICK_STATE = 3
+
+/** 触觉反馈的语义事件；是否真正触发由 `AppSettingsState.hapticEnabled` 实时决定。 */
+internal enum class TrackpadHaptic { TOUCH_DOWN, TAP, LONG_PRESS, CANCEL, ACTION }
 
 /**
  * 左键连击计数：单击 state=1；350ms 内的第二下 state=2（Mac 视为双击的第二下），
@@ -82,26 +85,33 @@ private enum class TwoFingerMode { UNDECIDED, SCROLL, PINCH }
  * 触控板手势识别（Jetpack Compose pointerInput）。所有输入都经 [TrackpadInputSender] 发送：
  * WebSocket 可用时走低延迟常连接，断开时基础动作回退 HTTP；仅 WS 支持的动作会禁用。
  *
- * - 单指拖动：超过 touchSlop 后按 [MOUSE_GAIN] 发送 mouse（浏览器/桌面端即移动指针）；
+ * - 单指拖动：超过 touchSlop 后按设置里的 `mouseSensitivity` 发送 mouse（浏览器/桌面端即移动指针）；
  * - 单指轻点：click 左键（连点由 [taps] 决定 state=1/2/3）；
- * - 单指按住不动 [LONG_PRESS_DRAG_MS]：发送 down，之后移动按 [MOUSE_GAIN] 发送 mouse，抬起发送 up；
+ * - 单指按住不动 [LONG_PRESS_DRAG_MS]：发送 down，之后移动同样按 `mouseSensitivity` 发送 mouse，抬起发送 up；
  *   仅 WebSocket 可用时生效，断开时不发送 down（UI 已明示禁用）；拖拽中途断线会立刻结束拖拽，
  *   重连后由 [TrackpadInputSender] 自动补发 up，避免 Mac 左键卡住；
  * - 两指轻点：click 右键 state=1；
  * - 两指拖动：先判定是滚动还是捏合（看间距变化 vs 整体平移，超过 touchSlop 才判定，整次手势不变）：
- *   * 滚动：发送 scroll，发送值 = -手指位移 × [SCROLL_GAIN]（自然滚动：与 iOS 端一致）；
- *     松手时若还在移动，发 fling 惯性（-速度 × 0.3 × [SCROLL_GAIN]）；停住再松手发 0,0 结束 Mac 侧滚动手势；
+ *   * 滚动：发送 scroll，发送值 = -手指位移 × 设置里的 `scrollSensitivity`（自然滚动：与 iOS 端一致）；
+ *     松手时若还在移动，发 fling 惯性（-速度 × 0.3 × `scrollSensitivity`）；停住再松手发 0,0 结束 Mac 侧滚动手势；
  *   * 捏合：发送 zoom（两指张开 dd>0 = 放大，dd × [ZOOM_GAIN]），仅 WebSocket 可用；断开时判定为滚动。
- * - 三指及以上：整个手势忽略（不响应，也不会退化成单指/双指动作）；
+ * - 三/四指轻扫：按设置里的 `threeFingerAction` / `fourFingerAction` 在超过 [MULTI_FINGER_SWIPE_THRESHOLD_DP]
+ *   时触发一次 [MultiFingerCommand]（`app:` 走 WebSocket 的 open，其余为按键）；动作是 OFF 或该方向没有映射时
+ *   完全不发送但消费事件。三/四指必须从手势开始就没有产生过单指/双指动作，五指及以上忽略；
  * - 一次手势从第一根手指按下开始，到所有手指抬起结束；中途增减手指不会让指针跳变：
  *   单指阶段一旦出现过第二根手指，本次手势剩余的最后一根手指也不再移动指针；
  * - 进入拖拽后，其它手指不参与手势；拖拽手指抬起即结束拖拽（与 iOS 一致）。
+ *
+ * 灵敏度与触觉开关每帧从 [settings] 读取（Compose 侧用 rememberUpdatedState 提供最新快照），
+ * 因此设置变化立即生效，且不会因为设置变化而重启进行中的手势。
  *
  * 事件在每个 pointer event 上消费，避免父容器（例如滚动列表）抢走手势。
  */
 internal suspend fun PointerInputScope.detectTrackpadGestures(
     sender: TrackpadInputSender,
     taps: TapTracker,
+    settings: () -> AppSettingsState = { AppSettingsState() },
+    onHaptic: (TrackpadHaptic) -> Unit = {},
 ) {
     awaitEachGesture {
         var event = awaitPointerEvent(PointerEventPass.Main)
@@ -109,7 +119,14 @@ internal suspend fun PointerInputScope.detectTrackpadGestures(
             event = awaitPointerEvent(PointerEventPass.Main)
         }
 
+        // 触觉反馈开关实时读取；关闭后落指/点击/拖拽/轻扫都不再震动。
+        val feedback: (TrackpadHaptic) -> Unit = { kind ->
+            if (settings().hapticEnabled) onHaptic(kind)
+        }
+        feedback(TrackpadHaptic.TOUCH_DOWN)
+
         val touchSlop = viewConfiguration.touchSlop
+        val multiSwipeThreshold = MULTI_FINGER_SWIPE_THRESHOLD_DP.dp.toPx()
         val downTime = event.changes.firstOrNull { it.changedToDown() }?.uptimeMillis ?: 0L
         var endTime = downTime
         var peakPointers = 0
@@ -126,6 +143,10 @@ internal suspend fun PointerInputScope.detectTrackpadGestures(
         var lastMoveTime = downTime
         var scrollSent = false
         var zoomSent = false
+
+        // 三/四指轻扫：从首次出现 3 指起累计指心位移，整次手势最多触发一次。
+        var multiTravel = Offset.Zero
+        var multiSwiped = false
 
         // 长按拖拽状态。
         var holdPending = true
@@ -144,6 +165,7 @@ internal suspend fun PointerInputScope.detectTrackpadGestures(
                 dragPointerId = pointerId
                 taps.reset()
                 sender.mouseDown()
+                feedback(TrackpadHaptic.LONG_PRESS)
             }
         }
 
@@ -163,6 +185,9 @@ internal suspend fun PointerInputScope.detectTrackpadGestures(
                 if (pressed > 0) {
                     peakPointers = max(peakPointers, pressed)
                     val delta = centroidDelta(event.changes)
+                    // 灵敏度跟随 AppSettings 实时变化（默认 1.5 / 1.6 由 AppSettingsState 提供）。
+                    val mouseGain = settings().mouseSensitivity
+                    val scrollGain = settings().scrollSensitivity
 
                     if (dragDown) {
                         // 拖拽中：只用按下时那根手指的位移；其它手指不参与，也不会触发滚动/缩放/右键。
@@ -181,41 +206,40 @@ internal suspend fun PointerInputScope.detectTrackpadGestures(
                                 dragDown = false
                                 dragCanceled = true
                                 taps.reset()
+                                feedback(TrackpadHaptic.CANCEL)
                             }
                             dragChange.previousPressed -> {
                                 val dx = dragChange.position.x - dragChange.previousPosition.x
                                 val dy = dragChange.position.y - dragChange.previousPosition.y
                                 if (dx != 0f || dy != 0f) {
-                                    sender.moveBy(dx * MOUSE_GAIN, dy * MOUSE_GAIN)
+                                    sender.moveBy(dx * mouseGain, dy * mouseGain)
                                 }
                             }
                         }
                     } else if (!dragCanceled) {
                         when {
                             peakPointers >= 3 -> {
-                                // 三指及以上：忽略；不触发长按，也不再响应本次手势的任何移动/点击。
+                                // 三指及以上：不再产生单指/双指动作。只有整次手势从开始到现在都没有
+                                // 触发过单指移动/双指滚动/缩放、峰值恰为 3 或 4 且手指仍全按下时，
+                                // 才把指心累计位移当作三/四指轻扫；OFF 或无映射时只消费、不发送。
                                 holdPending = false
-                            }
-
-                            peakPointers == 1 && pressed == 1 -> {
-                                solePointerId = event.changes.firstOrNull { it.pressed }?.id
-                                travel += delta.getDistance()
-                                if (moving) {
-                                    if (delta != Offset.Zero) {
-                                        sender.moveBy(delta.x * MOUSE_GAIN, delta.y * MOUSE_GAIN)
-                                    }
-                                } else {
-                                    pending += delta
-                                    // 超过 slop 才发送，轻点时的轻微抖动不会移动 Mac 指针；
-                                    // 一旦认定为拖动，把按下以来的位移一并补发；同时取消长按。
-                                    if (travel > touchSlop) {
-                                    if (travel > touchSlop) {
-                                        moving = true
-                                        holdPending = false
-                                        val initial = pending
-                                        pending = Offset.Zero
-                                        sender.moveBy(initial.x * MOUSE_GAIN, initial.y * MOUSE_GAIN)
-                                    }
+                                val eligible = peakPointers in 3..4 && pressed == peakPointers &&
+                                    !moving && !scrollSent && !zoomSent
+                                if (eligible && !multiSwiped) {
+                                    multiTravel += delta
+                                    if (multiTravel.getDistance() > multiSwipeThreshold) {
+                                        multiSwiped = true
+                                        val direction = swipeDirection(multiTravel)
+                                        val action = if (peakPointers == 3) {
+                                            settings().threeFingerAction
+                                        } else {
+                                            settings().fourFingerAction
+                                        }
+                                        val command = multiFingerCommand(action, direction)
+                                        if (command != null) {
+                                            sender.multiFinger(command)
+                                            feedback(TrackpadHaptic.ACTION)
+                                        }
                                     }
                                 }
                             }
@@ -260,7 +284,7 @@ internal suspend fun PointerInputScope.detectTrackpadGestures(
 
                                     TwoFingerMode.SCROLL -> {
                                         if (delta != Offset.Zero) {
-                                            sender.scrollBy(-delta.x * SCROLL_GAIN, -delta.y * SCROLL_GAIN)
+                                            sender.scrollBy(-delta.x * scrollGain, -delta.y * scrollGain)
                                             scrollSent = true
                                             val dt = (now - lastMoveTime).coerceAtLeast(1L)
                                             lastMoveTime = now
@@ -272,6 +296,27 @@ internal suspend fun PointerInputScope.detectTrackpadGestures(
                                                 velocity.y * 0.6f + instY * 0.4f,
                                             )
                                         }
+                                    }
+                                }
+                            }
+
+                            peakPointers == 1 && pressed == 1 -> {
+                                solePointerId = event.changes.firstOrNull { it.pressed }?.id
+                                travel += delta.getDistance()
+                                if (moving) {
+                                    if (delta != Offset.Zero) {
+                                        sender.moveBy(delta.x * mouseGain, delta.y * mouseGain)
+                                    }
+                                } else {
+                                    pending += delta
+                                    // 超过 slop 才发送，轻点时的轻微抖动不会移动 Mac 指针；
+                                    // 一旦认定为拖动，把按下以来的位移一并补发；同时取消长按。
+                                    if (travel > touchSlop) {
+                                        moving = true
+                                        holdPending = false
+                                        val initial = pending
+                                        pending = Offset.Zero
+                                        sender.moveBy(initial.x * mouseGain, initial.y * mouseGain)
                                     }
                                 }
                             }
@@ -334,10 +379,11 @@ internal suspend fun PointerInputScope.detectTrackpadGestures(
                 if (sender.socketReady) {
                     // 松手时还在动才有惯性；停住再抬手不产生惯性，但仍发一次 0,0 让 Mac 结束滚动手势。
                     val live = SystemClock.uptimeMillis() - lastMoveTime < FLING_LIVE_WINDOW_MS
+                    val scrollGain = settings().scrollSensitivity
                     val fling = if (live) {
                         Offset(
-                            -velocity.x * (FLING_VELOCITY_FACTOR * SCROLL_GAIN),
-                            -velocity.y * (FLING_VELOCITY_FACTOR * SCROLL_GAIN),
+                            -velocity.x * (FLING_VELOCITY_FACTOR * scrollGain),
+                            -velocity.y * (FLING_VELOCITY_FACTOR * scrollGain),
                         )
                     } else {
                         Offset.Zero
@@ -353,11 +399,13 @@ internal suspend fun PointerInputScope.detectTrackpadGestures(
 
             isTap && peakPointers == 1 -> {
                 sender.click(right = false, state = taps.next(endTime))
+                feedback(TrackpadHaptic.TAP)
             }
 
             isTap && peakPointers == 2 -> {
                 taps.reset()
                 sender.click(right = true, state = 1)
+                feedback(TrackpadHaptic.TAP)
             }
 
             else -> {
@@ -367,6 +415,14 @@ internal suspend fun PointerInputScope.detectTrackpadGestures(
             }
         }
     }
+}
+
+/** 把累计的指心位移换算成轻扫方向（手指移动方向）；调用前已超过阈值，不会是零向量。 */
+internal fun swipeDirection(travel: Offset): SwipeDirection = when {
+    abs(travel.x) >= abs(travel.y) ->
+        if (travel.x < 0f) SwipeDirection.LEFT else SwipeDirection.RIGHT
+    travel.y < 0f -> SwipeDirection.UP
+    else -> SwipeDirection.DOWN
 }
 
 /** 把惯性位移转成整数并 clamp 到 Mac 端单个 fling 消息的上限（±3000）。 */
