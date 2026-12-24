@@ -58,6 +58,14 @@
 - **应用图标**：新增珊瑚橙底 + 白色麦克风 adaptive launcher icon（`res/mipmap-anydpi-v26/ic_launcher.xml`、`res/drawable/ic_launcher_foreground.xml`、`res/values/colors.xml`），Manifest 设置 `android:icon/roundIcon`。
 - 测试：`./gradlew :app:assembleDebug :app:testDebugUnitTest` 通过（7 类 66 用例）。
 - **第四波真机验证（Xiaomi 23078RKD5C / Android 16）**：顶栏「语音模式」进入全屏页成功；按住说话显示「已发送」，上滑松手显示「已取消 / 这一轮没有发送到 Mac」，系统返回退出语音模式；手机横屏（904dp）显示 MEDIUM 左侧 tab 栏；临时 `wm density 320` 模拟宽屏（约 1356dp）时出现真正双栏——左语音/按键、右触控板 tab，验证后已恢复 density 480 与竖屏。真机平板、三/四指触控、灵敏度/触觉效果、通知深链、图标外观仍待验收。
+- **第四波手机补充验证（同机）**：
+  - 应用图标：应用信息页显示珊瑚橙底白色麦克风 adaptive 图标。
+  - 快捷设置磁贴：`cmd statusbar add-tile` 添加后出现在首格「Backseat」；`click-tile` 打开 MainActivity；随后 `remove-tile` 恢复原磁贴列表。
+  - 通知深链：创建 `ls -la` 审批，通知点击后 App 落在「审批」tab（待审批 1），带卡片；随后拒绝并清空。
+  - 通知内联动作：用 app UID 向 `ApprovalActionReceiver` 发送与通知 PendingIntent 相同的显式广播（`--user 0`），日志 `已通过通知提交审批：decision=deny`，Mac hook 返回 `behavior: deny`（未直接点通知展开按钮）。
+  - 鼠标灵敏度：滑块设 2.4 后相同滑动使 Mac 指针增量由约 166×127 px 增至 361×289 px；恢复 1.5 并核对 prefs。
+  - 触觉反馈：开启时点击触控板，`dumpsys vibrator_manager` 出现 dev.backseat.android 的 TOUCH HEAVY_CLICK 记录。
+  - 仍未真机验证：三/四指轻扫与双指滚动（adb 单指注入无法覆盖）、真实平板、通知按钮的直接点击、后台/息屏说话。
 
 ### 尚未开始 / 下一步
 
