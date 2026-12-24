@@ -66,7 +66,7 @@ adb shell getprop ro.build.version.release
 - 设置持久化：外观（跟随系统/浅色/深色）、触觉反馈、鼠标/滚动灵敏度、三指/四指动作、目标 App；iOS 风格深浅主题（珊瑚橙/近黑背景）
 - 语音前台服务：按住说话时启动，通知「正在说话」+ 结束并发送 / 取消 / 打开 Backseat
 - 审批高优先级通知（带允许/拒绝/交回电脑动作）、快捷设置磁贴（打开 App）、POST_NOTIFICATIONS 请求
-- 7 个测试类 / 66 个 JUnit 单元测试；`scripts/android-smoke.sh` 冒烟脚本（支持 `--walk-tabs`）；`TESTING.md`
+- 8 个测试类 / 70 个 JUnit 单元测试；`scripts/android-smoke.sh` 冒烟脚本（支持 `--walk-tabs`）；`TESTING.md`
 - 触控板读取设置：鼠标/滚动灵敏度实时生效、触觉反馈、三/四指轻扫（SPACES/PAGES，WS 下 open/key，HTTP 按键回退）
 - 极致语音模式全屏页（顶栏「语音模式」进入）：极简状态、大按住说话区域、上滑取消、计时/波形、已发送/错误卡
 - 默认进入极致语音模式并记住上次选择（对齐 iOS `voiceMode`）；审批 pending 时在语音页/任意非审批 tab 自动弹出底部审批卡（拒绝/允许/交回电脑）

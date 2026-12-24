@@ -47,7 +47,7 @@
 - **设置与主题**：`data/AppSettings.kt` + `ui/theme/`（settings 子代理）已接根主题和设置页：外观（跟随系统/浅色/深色）、触觉反馈、鼠标/滚动灵敏度、三指/四指动作、目标 App 都持久化到 `backseat_settings`。真机已切换浅色 → 深色，深色（近黑背景 + 珊瑚橙）生效。当前只有 `themeMode` 被 UI 消费；灵敏度、三/四指、触觉开关、目标 App 存储值尚未接入触控板/Talk/目标切换（目标 App 选择同时写这个存储）。
 - **后台语音前台服务**：`service/VoiceForegroundService.kt` + Manifest 权限；按住说话真正开始采集后启动前台服务，通知含「结束并发送 / 取消 / 打开 Backseat」；真机按住说话中验证服务 `isForeground=true`、`types=0x80`（microphone）、通知 ID 1001、3 个动作；松手后服务停止。修复了快速点按导致 `ForegroundServiceDidNotStartInTimeException` 的 race：服务改为在录音开始后启动，并用 `startService` 取代 `startForegroundService`。快速点按后 PID 不变、未再崩溃。
 - **审批通知/磁贴**：`feature/notifications/` 已接轮询：真实 pending `git push origin main` 时生成高优先级「⚠ 高风险审批 · chat」通知，带 允许/拒绝/交回电脑 动作；通知内点按动作尚未真机点过（App 内审批拒绝已验证）。点击通知深链切 tab 还没接。快捷设置磁贴（打开 App）已编译，尚未在设置面板实际添加测试。
-- **自动化测试**：`app/src/test` 7 个测试类、66 个 JUnit 用例全部通过（`./gradlew :app:testDebugUnitTest`）；`scripts/android-smoke.sh` 支持安装/冷启动/关键文本/tab 遍历，QA 子代理已在真机跑通默认和 `--walk-tabs`。新增 `TESTING.md`。
+- **自动化测试**：`app/src/test` 8 个测试类、70 个 JUnit 用例全部通过（`./gradlew :app:testDebugUnitTest`）；`scripts/android-smoke.sh` 支持安装/冷启动/关键文本/tab 遍历，QA 子代理已在真机跑通默认和 `--walk-tabs`。新增 `TESTING.md`。
 - 深色主题切换测试后手机 USB 暂时掉线，主题模式可能仍停在「深色」；可在设置 → 外观改回「跟随系统」。
 
 ### 第四波并行/集成（2026-12-24 晚）
@@ -56,7 +56,7 @@
 - **设置接入触控板**：`feature/trackpad/`（settings-wire 子代理）读取 `AppSettings`：鼠标/滚动灵敏度实时作用于手势，触觉开关作用于落指/点击/拖拽中断/三指四指反馈；新增三/四指轻扫：`MultiFingerAction` SPACES/PAGES 通过 WS `open`（仅 Mission Control/Apps）或 key/`/api/key`，OFF 不动作；WS 断开时 key 回退 HTTP、open 报可读错误。保留 v2 单/双指、拖拽、缩放、fling。未真机验证多指。
 - **极致语音模式**：`feature/voicemode/`（voice-mode 子代理）提供 `VoiceModeScreen`：极简顶部连接/前台 App/退出，底部 52% 高度大按住说话按钮，上滑取消区（进度/取消确认）、录音计时/波形、已发送/错误卡；宽屏双栏式排版；复用 `Modifier.talkGesture` 与 `onCancelTalk`。MainActivity 顶栏新增「语音模式」入口；系统返回键退出语音页。**未真机验证**。
 - **应用图标**：新增珊瑚橙底 + 白色麦克风 adaptive launcher icon（`res/mipmap-anydpi-v26/ic_launcher.xml`、`res/drawable/ic_launcher_foreground.xml`、`res/values/colors.xml`），Manifest 设置 `android:icon/roundIcon`。
-- 测试：`./gradlew :app:assembleDebug :app:testDebugUnitTest` 通过（7 类 66 用例）。
+- 测试：`./gradlew :app:assembleDebug :app:testDebugUnitTest` 通过（8 类 70 用例）。
 - **第四波真机验证（Xiaomi 23078RKD5C / Android 16）**：顶栏「语音模式」进入全屏页成功；按住说话显示「已发送」，上滑松手显示「已取消 / 这一轮没有发送到 Mac」，系统返回退出语音模式；手机横屏（904dp）显示 MEDIUM 左侧 tab 栏；临时 `wm density 320` 模拟宽屏（约 1356dp）时出现真正双栏——左语音/按键、右触控板 tab，验证后已恢复 density 480 与竖屏。真机平板、三/四指触控、灵敏度/触觉效果、通知深链、图标外观仍待验收。
 - **第四波手机补充验证（同机）**：
   - 应用图标：应用信息页显示珊瑚橙底白色麦克风 adaptive 图标。
@@ -79,7 +79,7 @@
 
 - **手机普通模式单页**（`<720dp` 且非极致语音模式）：新增 `feature/home/`，MainActivity 用 `compactPage` 路由。5 个底部 tab 消失，改为：header（连接胶囊 `Mac · 前台 App`、离开电脑/遥控中、语音模式；审批/收件箱/Mac 输入框/设置胶囊）→ 状态卡 → 收件箱 banner → **内嵌可交互触控板卡片**（`TrackpadScreen(embedded=true, onExpand=...)`，含全屏入口、WS 状态、最近操作、左右键）→ 快捷短语卡（非空时，两列 + 管理；空时「添加快捷短语」）→ 常用键行 +「所有按键」底部弹层 → 固定底部紧凑说话条（按住说话/上滑取消/状态）。各子页用 `CompactSubpage`（返回圆钮 + 居中标题）复用现有面板：审批、收件箱、Mac 输入框同步、设置、全屏触控板。语序与 iPhone 主屏基本一致；设置/短语/输入框等 Android 额外能力保留入口。
 - **响应式/回归**：宽屏 `720–999dp` 侧栏与 `>=1000dp` 双栏仍走原 Scaffold；compact 与宽屏 tab 双向同步。深链在 compact 普通模式直接进审批子页；语音模式仍保留语音页 + 审批 sheet，退出后落审批子页。默认语音模式、voiceMode 持久化、审批 bottom sheet、应用图标保留。`TrackpadScreen` 新增 `embedded/onExpand/showHeader` 可选参数，默认行为不变。
-- **真机验证（Xiaomi 23078RKD5C / Android 16）**：新单页外观（浅/深色）、内嵌触控板可交互、WS 8788 已连接；审批/收件箱/设置/Mac 输入框/全屏触控板子页与返回、所有按键弹层、添加快捷短语对话框、底部说话条上滑取消「已取消」；审批 pending 自动浮层拒绝 → hook deny；竖屏 ↔ 横屏 904dp 侧栏互转保留子页；通知深链（compact → 审批子页；语音页 → 语音 + 审批 sheet）；`./gradlew :app:assembleDebug :app:testDebugUnitTest` 通过（66 用例）。
+- **真机验证（Xiaomi 23078RKD5C / Android 16）**：新单页外观（浅/深色）、内嵌触控板可交互、WS 8788 已连接；审批/收件箱/设置/Mac 输入框/全屏触控板子页与返回、所有按键弹层、添加快捷短语对话框、底部说话条上滑取消「已取消」；审批 pending 自动浮层拒绝 → hook deny；竖屏 ↔ 横屏 904dp 侧栏互转保留子页；通知深链（compact → 审批子页；语音页 → 语音 + 审批 sheet）；`./gradlew :app:assembleDebug :app:testDebugUnitTest` 通过（70 用例）。
 - **冒烟脚本**：`--walk-tabs` 在 compact 新单页改为依次进入审批/收件箱/Mac 输入框/设置/全屏触控板子页并返回；宽屏仍走 5 tab。基础 `--skip-install --walk-tabs` 与语音模式自动退出/恢复均真机通过。
 - 说明：设置页本身仍是旧的 Material 卡片布局（复用在子页内），内嵌触控板离开首页会关 WS 回来重连；子页切回首页滚动位置不保留；真实平板仍待验证。
 

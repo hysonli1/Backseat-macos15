@@ -30,7 +30,7 @@ cd apps/android
 
 | 命令 | 结果 |
 |---|---|
-| `./gradlew :app:testDebugUnitTest` | **BUILD SUCCESSFUL**，7 个测试类共 **66** 个用例，0 failures / 0 errors / 0 skipped |
+| `./gradlew :app:testDebugUnitTest` | **BUILD SUCCESSFUL**，8 个测试类共 **70** 个用例，0 failures / 0 errors / 0 skipped |
 | `./gradlew :app:assembleDebug` | **BUILD SUCCESSFUL** |
 | `./scripts/android-smoke.sh` | **exit 0**：`adb install -r` 输出 `Success`，`LaunchState: COLD`，前台为 `dev.backseat.android/.MainActivity`，检测到 5 个 tab、`按住说话`、`已连接 Mac`（配对数据保留） |
 | `./scripts/android-smoke.sh --skip-install --walk-tabs` | **exit 0**：语音 → 触控板 → 审批 → 收件箱 → 设置 → 语音 全部看到预期文本 |
@@ -60,7 +60,7 @@ testImplementation("org.json:json:20240303")
 - 不依赖 Robolectric / coroutines-test；测试的代码都是纯 Kotlin（或用 Compose Snapshot State 的内存状态机），可在普通 JVM 上运行。
 - 测试位于 `app/src/test/java/dev/backseat/android/...`，与生产代码包名一致；同模块测试可访问 `internal` 类/函数（`TapTracker`、`TalkGestureState`、`InputSocketProtocol`、`InboxStore.encode/decode` 等）。
 
-### 2.2 用例清单（66 个）
+### 2.2 用例清单（70 个）
 
 | 测试类 | 用例数 | 覆盖内容 |
 |---|---:|---|
@@ -71,6 +71,7 @@ testImplementation("org.json:json:20240303")
 | [`TapTrackerTest`](app/src/test/java/dev/backseat/android/feature/trackpad/TapTrackerTest.kt) | 10 | 首击 state=1；窗口内第二/三击 2/3；第四击及之后封顶 3；350ms 窗口从**上一次**点击起算；`elapsed == window` 重新从 1 开始、`window-1` 仍连击；自定义窗口；`reset()` 清空连击、连续 reset 安全；同毫秒连点计入连击；时钟回退按新序列处理；超时后下一击从 1 开始；默认常量 350ms |
 | [`TalkGestureStateTest`](app/src/test/java/dev/backseat/android/feature/talk/TalkGestureStateTest.kt) | 9 | 取消阈值为 150dp；初始 Idle；`begin()` 进入 Holding 并清掉上次取消状态；上滑进度 0..1、`-150px` 恰好进入 CancelArmed、超过阈值仍为 1；滑回阈值内立即回到 Holding、向下位移进度为 0；`reset()` 从 CancelArmed 回 Idle；非正阈值时任何上滑都取消；`phase` 与 `pressed`/`cancelArmed` 一致 |
 | [`InboxStoreCodecTest`](app/src/test/java/dev/backseat/android/feature/inbox/InboxStoreCodecTest.kt) | 8 | 收件箱 `encode`/`decode` 全字段往返（含 emoji/换行/失败原因）；wire 字段名与 `status` 字符串稳定（`sending`/`ready`）；**加载时 `SENDING → READY`** 便于进程被杀后重试、`FAILED` 保留错误；缺 id 重新生成；未知/缺失状态回退 READY；`lastError: null`；非对象条目跳过；`isSendable`（非空且非 SENDING）；损坏 JSON 抛 `JSONException`（供 `InboxStore.load()` 捕获后备份原文，不静默覆盖） |
+| [`MultiFingerActionsTest`](app/src/test/java/dev/backseat/android/feature/trackpad/MultiFingerActionsTest.kt) | 4 | `OFF` 全方向不发命令；`SPACES` 映射为 ctrl+right / ctrl+left / open Mission Control / ctrl+down；`PAGES` 仅左右映射；WS `key`/`open` JSON 帧与 Mac 协议一致 |
 
 ### 2.3 只跑某一个类
 

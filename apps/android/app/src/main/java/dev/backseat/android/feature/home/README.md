@@ -78,11 +78,11 @@ imePadding() + navigationBarsPadding()`，不会被状态栏 / 导航栏 / IME �
   （滚动位置、短语编辑等等）不保留；`compactPage`、`tab`、`rightTab` 与 VM 数据保留。
 - 触控板卡片的「全屏」是独立的紧凑子页（`TrackpadScreen(showHeader=false)`），不是 iOS 的浮层全屏。
 - 内嵌触控板在首页离开组合（切到子页 / 语音模式 / 宽屏）时会关闭 WebSocket，返回时重连（与全屏页离开重建一致）。
-- 未新增单元测试（布局 / 手势属 instrumented 范畴，沿用现有 66 个 JVM 单测与真机手工验证）。
+- 未新增单元测试（布局 / 手势属 instrumented 范畴，沿用现有 70 个 JVM 单测与真机手工验证）。
 
 ## 验证（2026-12-24，Xiaomi 23078RKD5C / Android 16 / 1220×2712 / 已配对 Mac `192.168.8.47:8787`）
 
-- `./gradlew :app:assembleDebug :app:testDebugUnitTest` → **BUILD SUCCESSFUL**；7 个测试类 66 用例全过。
+- `./gradlew :app:assembleDebug :app:testDebugUnitTest` → **BUILD SUCCESSFUL**；8 个测试类 70 用例全过。
 - `scripts/android-smoke.sh --skip-install`：在主界面（`voiceMode=false`）→ **exit 0**；
   先点 header「语音模式」进入语音页再跑 → 自动退出语音 → 检查五锚点 + 按住说话 + 已连接 Mac → 恢复语音模式 → **exit 0**。
 - 真机核对：退出语音后新单页；header / 状态卡 / 内嵌触控板（WebSocket 8788 已连接）/ 常用键 / 添加快捷短语 / 底部说话条；
