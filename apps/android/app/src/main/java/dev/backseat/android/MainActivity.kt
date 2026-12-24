@@ -83,6 +83,7 @@ import dev.backseat.android.feature.approvals.ApprovalCard
 import dev.backseat.android.feature.inbox.InboxPanel
 import dev.backseat.android.feature.keys.KeysSection
 import dev.backseat.android.feature.keys.MacInputSyncPanel
+import dev.backseat.android.feature.keys.PhraseEditDialog
 import dev.backseat.android.feature.keys.PhraseSection
 import dev.backseat.android.feature.keys.rememberPhraseStore
 import dev.backseat.android.feature.mictest.MicTestScreen
@@ -1092,6 +1093,9 @@ private fun SettingsTab(
     onShowMicTest: () -> Unit,
 ) {
     val appSettings = rememberAppSettings()
+    val phraseStore = rememberPhraseStore()
+    val phrases by phraseStore.phrases.collectAsStateWithLifecycle()
+    var showPhraseEditor by rememberSaveable { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1105,6 +1109,25 @@ private fun SettingsTab(
             SettingsAppearanceSection(settings = appSettings)
             Spacer(Modifier.height(12.dp))
             SettingsControlsSection(settings = appSettings)
+            Spacer(Modifier.height(12.dp))
+
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("快捷短语", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (phrases.isEmpty()) "还没有快捷短语，添加后会在主屏显示"
+                            else "${phrases.size} 条显示中 · 点一下就会发送到 Mac",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(onClick = { showPhraseEditor = true }) { Text("管理") }
+                }
+            }
             Spacer(Modifier.height(12.dp))
 
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -1184,12 +1207,16 @@ private fun SettingsTab(
             Spacer(Modifier.height(12.dp))
 
             Text(
-                "Backseat Android 0.1.0 原型 · 麦克风 16 kHz PCM · 触控板第一版走 HTTP，按住拖拽/缩放待 WebSocket。",
+                "Backseat Android 0.1.0 原型 · 麦克风 16 kHz PCM · 触控板 WebSocket 8788（断线自动回退 HTTP）",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (showPhraseEditor) {
+        PhraseEditDialog(store = phraseStore, onDismiss = { showPhraseEditor = false })
     }
 }
 
