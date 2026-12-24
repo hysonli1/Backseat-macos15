@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -66,7 +68,9 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -80,6 +84,7 @@ import dev.backseat.android.data.DiscoveryEvent
 import dev.backseat.android.data.MacDiscovery
 import dev.backseat.android.feature.approvals.ApprovalsSection
 import dev.backseat.android.feature.approvals.ApprovalCard
+import dev.backseat.android.feature.approvals.ApprovalRisk
 import dev.backseat.android.feature.inbox.InboxPanel
 import dev.backseat.android.feature.keys.KeysSection
 import dev.backseat.android.feature.keys.MacInputSyncPanel
@@ -104,6 +109,7 @@ import dev.backseat.android.ui.theme.SettingsAppearanceSection
 import dev.backseat.android.ui.theme.SettingsControlsSection
 import dev.backseat.android.ui.theme.backseatColors
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     private val viewModel: BackseatViewModel by viewModels()
@@ -1238,67 +1244,184 @@ private fun ApprovalBottomSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val colors = MaterialTheme.backseatColors
+    val riskHits = remember(approval.title, approval.detail) { ApprovalRisk.scanApproval(approval) }
+    val risky = riskHits.isNotEmpty()
+    val red = Color(0xFFD85043)
+    var localPending by remember(approval.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(localPending) {
+        val selected = localPending ?: return@LaunchedEffect
+        delay(1_500)
+        if (localPending == selected) localPending = null
+    }
+    val actionsEnabled = connected && localPending == null
+    val submit: (String) -> Unit = { decision ->
+        if (actionsEnabled) {
+            localPending = decision
+            onDecision(approval, decision)
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = colors.card,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 24.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "Claude Code 审批",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        if (connected) "手机可远程处理 · 右侧还有 ${(pendingCount - 1).coerceAtLeast(0)} 条"
-                        else "当前未连接 Mac，请检查网络",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.backseatColors.accent.copy(alpha = 0.14f),
-                    contentColor = MaterialTheme.backseatColors.accent,
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (risky) red else colors.accentFill),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        "待审批 $pendingCount",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = when (approval.tool) {
+                            "Bash" -> ">_"
+                            "Edit", "MultiEdit", "Write", "NotebookEdit" -> "✎"
+                            "WebFetch", "WebSearch" -> "◎"
+                            else -> "⚙"
+                        },
+                        color = Color.White,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Claude 想${approval.title}",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        approval.project,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSoft,
+                    )
+                }
+                if (pendingCount > 1) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = colors.raised,
+                        contentColor = colors.textSoft,
+                    ) {
+                        Text(
+                            "还有 ${pendingCount - 1} 个",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 130.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.sunken)
+                    .verticalScroll(rememberScrollState())
+                    .padding(14.dp),
+            ) {
+                Text(
+                    approval.detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = colors.text,
+                )
+            }
+            if (risky) {
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("⚠", color = colors.dangerText, fontSize = 14.sp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "高风险操作，请确认后再允许",
+                        style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        color = colors.dangerText,
                     )
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            ApprovalCard(
-                approval = approval,
-                onDecision = onDecision,
-                enabled = connected,
-            )
-            errorMessage?.takeIf { it.isNotBlank() }?.let { message ->
+            if (!connected) {
                 Spacer(Modifier.height(8.dp))
+                Text(
+                    "当前未连接 Mac，审批暂时不能提交",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    onClick = { submit("deny") },
+                    enabled = actionsEnabled,
+                    modifier = Modifier.width(104.dp).height(56.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    contentPadding = PaddingValues(0.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.dangerBg,
+                        contentColor = colors.dangerText,
+                        disabledContainerColor = colors.dangerBg.copy(alpha = 0.45f),
+                        disabledContentColor = colors.dangerText.copy(alpha = 0.45f),
+                    ),
+                ) {
+                    Text(
+                        if (localPending == "deny") "提交中…" else "拒绝",
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Button(
+                    onClick = { submit("allow") },
+                    enabled = actionsEnabled,
+                    modifier = Modifier.weight(1f).height(56.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (risky) red else colors.ok,
+                        contentColor = Color.White,
+                        disabledContainerColor = colors.raised,
+                        disabledContentColor = colors.text3,
+                    ),
+                ) {
+                    Text(
+                        if (localPending == "allow") "正在提交…" else "✓ 允许",
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            TextButton(
+                onClick = { submit("terminal") },
+                enabled = actionsEnabled,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+            ) {
+                Text(
+                    if (localPending == "terminal") "正在交回…" else "在电脑上处理",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textSoft,
+                )
+            }
+            errorMessage?.takeIf { it.isNotBlank() }?.let { message ->
                 Text(
                     message,
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "下拉可暂时收起；也可在「语音模式」退出后到审批页处理。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }

@@ -91,6 +91,7 @@
 - **release 构建准备**：`app/build.gradle.kts` 增加可选的 `keystore.properties` 读取（有则创建 release signingConfig，没有仍可生成 unsigned APK）；新增 [keystore.properties.example](apps/android/keystore.properties.example)，`.gitignore` 忽略 `keystore.properties` / `*.jks` / `*.keystore`。`./gradlew :app:assembleRelease` 已构建成功，产出 7.0MB `app-release-unsigned.apk`（尚未配置正式签名密钥；`versionName` 仍 0.1.0-prototype）。
 - **iOS 模拟器准备（进行中）**：安装本地 XcodeGen 2.49.1（/private/tmp，不污染系统），生成 `apps/Backseat.xcodeproj`；`xcodebuild -downloadPlatform iOS` 正在下载 iOS 18.6 Simulator runtime（8.86GB，约 18%）；下载完成后创建模拟器、编译 iOS App、用临时预览副本（自动配对）跑起来并用 `simctl` 截图。
 - **设置页顺序对齐 iOS**：参考 `SettingsPage` 把设置页重排为：外观 → 快捷短语 → 目标 App → 触控与反馈 → 连接状态卡 → 离开电脑 → 麦克风测试 → 连接/解除配对 → 版本说明；真机确认首屏现在是外观 / 快捷短语 / 目标 App / 触控与反馈。单元测试 8 类 70 用例通过。
+- **审批 bottom sheet 继续 iOS 化**：不再复用 Material `ApprovalCard` 作为弹层内容，改为 iOS `ApprovalSheet` 样式——44dp 工具图标块（Bash `>_` / 编辑 / 网页 / 其他）、`Claude 想${title}` + project、>1 条时「还有 N 个」胶囊、等宽字体命令框（最高 130dp 可滚）、高风险警示、104dp「拒绝」+ 全宽「✓ 允许」+「在电脑上处理」、1.5 秒本地提交锁、断网/错误提示。审批页/子页仍用原 `ApprovalCard`。编译与 70 单测通过；**因手机 USB 在安装前后掉线，新的弹层样式尚未真机复验**。
 
 ### 尚未开始 / 下一步
 
