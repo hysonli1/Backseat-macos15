@@ -88,6 +88,8 @@
 - 设置页新增 iOS「快捷操作」对应的 **快捷短语** 卡片：显示短语数量/空态，右侧「管理」打开现有 `PhraseEditDialog`（增删改/排序）；与手机单页的「管理」共用同一套 PhraseStore 偏好。手机真机验证：设置子页能看到「快捷短语 / 还没有快捷短语，添加后会在主屏显示 / 管理」，点开「管理快捷短语」对话框，取消后返回单页。
 - 设置页底部过时说明「触控板第一版走 HTTP，按住拖拽/缩放待 WebSocket」改为「触控板 WebSocket 8788（断线自动回退 HTTP）」。
 - iPhone 实机参考：USB 能识别 `idevice_id`，但 `idevicescreenshot` 报缺少 Developer Disk Image（screenshotr Invalid service），iPhone 镜像不可用；桌面 Computer Use 也缺 Accessibility/Screen Recording 权限，因此未能截取 iOS 实机界面，继续按 `apps/Phone/*.swift` 源码对齐。
+- **release 构建准备**：`app/build.gradle.kts` 增加可选的 `keystore.properties` 读取（有则创建 release signingConfig，没有仍可生成 unsigned APK）；新增 [keystore.properties.example](apps/android/keystore.properties.example)，`.gitignore` 忽略 `keystore.properties` / `*.jks` / `*.keystore`。`./gradlew :app:assembleRelease` 已构建成功，产出 7.0MB `app-release-unsigned.apk`（尚未配置正式签名密钥；`versionName` 仍 0.1.0-prototype）。
+- **iOS 模拟器准备（进行中）**：安装本地 XcodeGen 2.49.1（/private/tmp，不污染系统），生成 `apps/Backseat.xcodeproj`；`xcodebuild -downloadPlatform iOS` 正在下载 iOS 18.6 Simulator runtime（8.86GB，约 18%）；下载完成后创建模拟器、编译 iOS App、用临时预览副本（自动配对）跑起来并用 `simctl` 截图。
 
 ### 尚未开始 / 下一步
 

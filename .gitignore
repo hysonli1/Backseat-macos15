@@ -10,3 +10,6 @@ xcuserdata/
 apps/android/local.properties
 apps/android/.gradle/
 apps/android/**/build/
+apps/android/keystore.properties
+apps/android/*.jks
+apps/android/*.keystore

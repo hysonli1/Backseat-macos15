@@ -95,6 +95,17 @@ cd apps/android
 
 详情见 [TESTING.md](TESTING.md)。
 
+## release 构建
+
+```bash
+cd apps/android
+cp keystore.properties.example keystore.properties   # 填入自己的 keystore 信息（已 gitignore）
+./gradlew :app:assembleRelease
+```
+
+没有 `keystore.properties` 时也能成功构建，但产物是未签名的 `app-release-unsigned.apk`，不能直接安装。
+`keystore.properties` / `*.jks` / `*.keystore` 不提交到仓库。
+
 ## 说明
 
 - 原型阶段使用局域网明文 HTTP（Backseat Mac 的现状），只在可信局域网使用；不要在公网暴露 8787/8788。
