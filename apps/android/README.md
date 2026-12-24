@@ -59,7 +59,7 @@ adb shell getprop ro.build.version.release
 - 触控板：单指移动、单击/双击/三击、两指滚动、两指轻点右键、左/右键按钮；v2 已加 WebSocket 低延迟、长按 0.45s 拖拽、双指捏合缩放、fling 惯性
 - 目标 App 选择器（`/api/apps`、`/api/target`）
 - 审批页与高风险提示（`/api/approval`），离开电脑模式 `/api/mode`
-- 设置页：外观、触控与反馈、快捷短语（管理入口）、目标 App、离开电脑模式、麦克风测试、连接/解除配对
+- 设置页（iOS grouped 风格，`ui/theme/IosSettings.kt`）：外观分段、快捷短语、目标 App、触控板（鼠标灵敏度/三指/四指 + Android 额外滚动灵敏度/触觉反馈）、连接、离开电脑模式、麦克风测试、解除配对；组标题在外、说明在卡片下、行间分割线、圆形滑块
 - 完整按键面板（所有按键展开）、快捷短语持久化与管理、Mac 输入框同步（读取/编辑/写入/发送/清空）
 - 按住说话上滑取消手势
 - 设置页内麦克风测试（实时电平、engine、耗时）
@@ -69,7 +69,7 @@ adb shell getprop ro.build.version.release
 - 审批高优先级通知（带允许/拒绝/交回电脑动作）、快捷设置磁贴（打开 App）、POST_NOTIFICATIONS 请求
 - 8 个测试类 / 70 个 JUnit 单元测试；`scripts/android-smoke.sh` 冒烟脚本（支持 `--walk-tabs`）；`TESTING.md`
 - 触控板读取设置：鼠标/滚动灵敏度实时生效、触觉反馈、三/四指轻扫（SPACES/PAGES，WS 下 open/key，HTTP 按键回退）
-- 极致语音模式全屏页（顶栏「语音模式」进入）：极简状态、大按住说话区域、上滑取消、计时/波形、已发送/错误卡
+- 极致语音模式全屏页（顶栏波形按钮进入，对齐真实 iOS）：顶栏「切换模式」+ 前台 App 胶囊；「电脑输入框」预览卡（每 2 秒读 `/api/input`，区分空/读不出/文本）；常用键行（复用 5×4 所有按键）；大按住说话区域；底部「清空 / 发送」文字按钮（`hasDraft` 或有文本时可用）；上滑取消、计时/波形、错误提示
 - 默认进入极致语音模式并记住上次选择（对齐 iOS `voiceMode`）；审批 pending 时在语音页/任意非审批 tab 自动弹出底部审批卡（拒绝/允许/交回电脑）
 - 审批通知深链：点击通知打开审批 tab（EXTRA_OPEN_TAB / EXTRA_APPROVAL_ID，onCreate/onNewIntent）
 - 自适应应用图标：珊瑚橙底 + 白色麦克风

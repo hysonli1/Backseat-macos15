@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.backseat.android.feature.talk.TalkGestureState
@@ -56,6 +57,7 @@ internal fun VoiceInfoPanel(
     status: String,
     lastText: String?,
     error: String?,
+    macText: String? = "",
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier) {
@@ -74,16 +76,81 @@ internal fun VoiceInfoPanel(
                     .semantics { liveRegion = LiveRegionMode.Polite },
             )
 
-            else -> VoiceFeedbackPanel(
+            else -> VoiceInputPreviewCard(
+                macText = macText,
                 connected = connected,
                 hasMicPermission = hasMicPermission,
-                status = status,
-                lastText = lastText,
                 error = error,
                 modifier = Modifier
                     .fillMaxSize()
                     .semantics { liveRegion = LiveRegionMode.Polite },
             )
+        }
+    }
+}
+
+/**
+ * 语音模式顶部的「电脑输入框」预览卡（对齐 iOS `VoiceModeView.preview`）：
+ * 读得到就显示 Mac 输入框（太长只留最后几行，实际实现给最多 5 行并省略）；
+ * 读不到（终端等）显示「这个应用读不出输入框里的字，请看电脑」；空输入框显示「空的」。
+ *
+ * [macText] 为 null 表示当前 App 读不出输入框，空串表示读到了但输入框为空。
+ */
+@Composable
+internal fun VoiceInputPreviewCard(
+    macText: String?,
+    connected: Boolean,
+    hasMicPermission: Boolean,
+    error: String?,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.backseatColors
+    val shape = RoundedCornerShape(20.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(colors.card)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Text(
+                text = "电脑输入框",
+                color = colors.text3,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(6.dp))
+            val body = when {
+                !connected -> "正在连接 Mac…"
+                !hasMicPermission -> "还没有麦克风权限，点下方按钮授权后就可以说话"
+                macText == null -> "这个应用读不出输入框里的字，请看电脑"
+                macText.isEmpty() -> "空的"
+                else -> macText
+            }
+            val bodyColor = when {
+                !connected || !hasMicPermission || macText.isNullOrEmpty() -> colors.text2
+                else -> colors.text
+            }
+            Text(
+                text = body,
+                color = bodyColor,
+                fontSize = 15.sp,
+                lineHeight = 21.sp,
+                maxLines = 6,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (!error.isNullOrBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = error,
+                    color = colors.dangerText,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

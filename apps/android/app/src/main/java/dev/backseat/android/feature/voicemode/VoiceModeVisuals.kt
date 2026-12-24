@@ -128,7 +128,7 @@ internal fun VoiceTalkButtonVisual(
             VoiceButtonVisual.Idle -> ButtonMessage(
                 icon = { MicGlyph(color = colors.accent, modifier = Modifier.size(46.dp)) },
                 title = "按住说话",
-                hint = "松手发送 · 上滑取消",
+                hint = "",
                 titleColor = colors.text,
                 hintColor = colors.text2,
                 titleSize = 30.sp,
@@ -276,13 +276,15 @@ private fun ButtonMessage(
             letterSpacing = titleLetterSpacing,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = hint,
-            color = hintColor,
-            fontSize = 14.sp,
-            textAlign = TextAlign.Center,
-        )
+        if (hint.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = hint,
+                color = hintColor,
+                fontSize = 14.sp,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 

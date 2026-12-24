@@ -458,9 +458,9 @@ wait_for_ui_ready() {
     local deadline=$(( $(date +%s) + UI_TIMEOUT ))
     while :; do
         if refresh_ui; then
-            # 默认进入极致语音模式（对齐 iOS）：先点「退出语音模式」进入 tab 主界面再检查。
-            if ! has_all_tabs && ui_has_text "退出语音模式"; then
-                if tap_tab "退出语音模式"; then
+            # 默认进入极致语音模式（对齐 iOS）：先点「切换模式」进入主界面再检查。
+            if ! has_all_tabs && ui_has_text "切换模式"; then
+                if tap_tab "切换模式"; then
                     VOICE_MODE_AUTO_EXITED=1
                     sleep 1
                     continue

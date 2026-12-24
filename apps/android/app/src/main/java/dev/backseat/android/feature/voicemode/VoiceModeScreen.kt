@@ -1,5 +1,14 @@
 package dev.backseat.android.feature.voicemode
 
+import kotlinx.coroutines.isActive
+import dev.backseat.android.feature.home.HomeKeysSection
+import dev.backseat.android.data.BackseatApi
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -122,7 +131,7 @@ private val WideButtonMaxWidth = 560.dp
  * @param onStartTalk 手指按下（或无障碍点击）开始说话 → `vm.startTalk()`。
  * @param onStopTalk 在非取消区松手 / 点击结束 → `vm.stopTalk()`。
  * @param onCancelTalk 在取消区松手 / 手势被系统中断 / 外部录音时点「取消这一轮」→ `vm.cancelTalk()`。
- * @param onExit 点击左上角「退出语音模式」。
+ * @param onExit 点击左上角「切换模式」回到普通模式。
  * @param modifier 外层修饰符（放在最前面，例如宿主的外边距）。
  * @param remote 是否处于「离开电脑」模式（顶部显示对应徽标）。
  * @param applySafeInsets 是否在页面内部处理 safeDrawing（状态栏 / 导航栏）内边距，默认 true。
@@ -144,8 +153,39 @@ fun VoiceModeScreen(
     modifier: Modifier = Modifier,
     remote: Boolean = false,
     applySafeInsets: Boolean = true,
+    api: BackseatApi? = null,
+    host: String = "",
+    port: Int = 0,
+    token: String = "",
+    hasDraft: Boolean = false,
+    onSendKey: (String) -> Unit = {},
+    onSendText: (String) -> Unit = {},
+    onClearInput: () -> Unit = {},
+    onSendInput: () -> Unit = {},
 ) {
     val colors = MaterialTheme.backseatColors
+
+    // 电脑输入框预览：和 iOS VoiceModeView 一样，进入/空闲时读一次，之后每 2 秒刷新；说话时不读。
+    // null = 当前 App 读不出输入框（终端等）；空串 = 空的输入框。
+    var macText by remember(host, port, token) { mutableStateOf<String?>("") }
+    var macInputReadable by remember(host, port, token) { mutableStateOf(true) }
+    var inputRefreshTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(api, host, port, token, connected, recording, inputRefreshTick) {
+        val client = api
+        if (client == null || !connected || recording || token.isBlank()) return@LaunchedEffect
+        while (isActive) {
+            try {
+                val r = client.input(host, port, token)
+                macInputReadable = r.ok
+                macText = if (r.ok) r.text else null
+            } catch (_: Exception) {
+                // 请求失败不算「读不出来」，保留上一次读到的内容。
+            }
+            delay(2_000)
+        }
+    }
+    val previewText = if (macInputReadable) macText.orEmpty() else null
+    val hasText = hasDraft || !(previewText ?: "").isEmpty()
 
     // 整个页面共用一个手势状态：大按钮驱动它，上方取消区读取它。
     val gesture = rememberTalkGestureState()
@@ -183,20 +223,33 @@ fun VoiceModeScreen(
                         .fillMaxWidth()
                         .weight(1f),
                 ) {
-                    VoiceInfoPanel(
-                        gesture = gesture,
-                        finishing = finishing,
-                        externalRecording = externalRecording,
-                        connected = connected,
-                        hasMicPermission = hasMicPermission,
-                        status = status,
-                        lastText = lastText,
-                        error = error,
+                    Column(
                         modifier = Modifier
                             .weight(0.43f)
                             .fillMaxHeight()
                             .padding(end = 10.dp),
-                    )
+                    ) {
+                        VoiceInfoPanel(
+                            gesture = gesture,
+                            finishing = finishing,
+                            externalRecording = externalRecording,
+                            connected = connected,
+                            hasMicPermission = hasMicPermission,
+                            status = status,
+                            lastText = lastText,
+                            error = error,
+                            macText = previewText,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        HomeKeysSection(
+                            enabled = connected,
+                            onKey = onSendKey,
+                            onText = onSendText,
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .weight(0.57f)
@@ -212,10 +265,13 @@ fun VoiceModeScreen(
                             finishing = finishing,
                             externalRecording = externalRecording,
                             status = status,
+                            hasText = hasText,
                             onRequestPermission = onRequestPermission,
                             onStartTalk = onStartTalk,
                             onStopTalk = onStopTalk,
                             onCancelTalk = onCancelTalk,
+                            onSendInput = { onSendInput(); inputRefreshTick++ },
+                            onClearInput = { onClearInput(); inputRefreshTick++ },
                             modifier = Modifier
                                 .widthIn(max = WideButtonMaxWidth)
                                 .fillMaxSize(),
@@ -249,9 +305,16 @@ fun VoiceModeScreen(
                     status = status,
                     lastText = lastText,
                     error = error,
+                    macText = previewText,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
+                )
+                Spacer(Modifier.height(10.dp))
+                HomeKeysSection(
+                    enabled = connected,
+                    onKey = onSendKey,
+                    onText = onSendText,
                 )
                 Spacer(Modifier.height(12.dp))
                 VoiceTalkArea(
@@ -262,10 +325,13 @@ fun VoiceModeScreen(
                     finishing = finishing,
                     externalRecording = externalRecording,
                     status = status,
+                    hasText = hasText,
                     onRequestPermission = onRequestPermission,
                     onStartTalk = onStartTalk,
                     onStopTalk = onStopTalk,
                     onCancelTalk = onCancelTalk,
+                    onSendInput = { onSendInput(); inputRefreshTick++ },
+                    onClearInput = { onClearInput(); inputRefreshTick++ },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(buttonHeight),
@@ -299,17 +365,23 @@ private fun VoiceTalkArea(
     finishing: Boolean,
     externalRecording: Boolean,
     status: String,
+    hasText: Boolean,
     onRequestPermission: () -> Unit,
     onStartTalk: () -> Unit,
     onStopTalk: () -> Unit,
     onCancelTalk: () -> Unit,
+    onSendInput: () -> Unit,
+    onClearInput: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val colors = MaterialTheme.backseatColors
     val haptic = LocalHapticFeedback.current
     val currentOnRequestPermission by rememberUpdatedState(onRequestPermission)
     val currentOnStartTalk by rememberUpdatedState(onStartTalk)
     val currentOnStopTalk by rememberUpdatedState(onStopTalk)
     val currentOnCancelTalk by rememberUpdatedState(onCancelTalk)
+    val currentOnSendInput by rememberUpdatedState(onSendInput)
+    val currentOnClearInput by rememberUpdatedState(onClearInput)
 
     // 只在「按住」期间计时；松手 / 取消后自动归零。
     val elapsedSeconds = rememberElapsedSeconds(active = gesture.pressed)
@@ -390,38 +462,77 @@ private fun VoiceTalkArea(
     }
 
     val shape = RoundedCornerShape(32.dp)
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .then(gestureModifier)
-            .then(stopModifier)
-            .semantics(mergeDescendants = true) {
-                role = Role.Button
-                contentDescription = description
-                stateDescription = stateText
-                // 触摸时由 talkGesture 处理；这一条是给 TalkBack / 开关控制用的点击开始。
-                if (visual == VoiceButtonVisual.Idle) {
-                    onClick(label = "开始说话") {
-                        currentOnStartTalk()
-                        true
-                    }
-                }
-                if (visual == VoiceButtonVisual.ExternalRecording) {
-                    customActions = listOf(
-                        CustomAccessibilityAction("取消这一轮") {
-                            currentOnCancelTalk()
-                            true
-                        },
-                    )
-                }
-            },
-    ) {
+    Box(modifier = modifier.clip(shape)) {
         VoiceTalkButtonVisual(
             visual = visual,
             elapsedSeconds = elapsedSeconds,
             status = status,
             modifier = Modifier.fillMaxSize(),
         )
+        // 单独一层处理按住说话 / 外部录音点击；玻璃层在下面画背景和内容。
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .then(gestureModifier)
+                .then(stopModifier)
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription = description
+                    stateDescription = stateText
+                    // 触摸时由 talkGesture 处理；这一条是给 TalkBack / 开关控制用的点击开始。
+                    if (visual == VoiceButtonVisual.Idle) {
+                        onClick(label = "开始说话") {
+                            currentOnStartTalk()
+                            true
+                        }
+                    }
+                    if (visual == VoiceButtonVisual.ExternalRecording) {
+                        customActions = listOf(
+                            CustomAccessibilityAction("取消这一轮") {
+                                currentOnCancelTalk()
+                                true
+                            },
+                        )
+                    }
+                },
+        )
+        // iOS 大按钮底部有「清空 / 发送」；Android 做成真正可点的两个文字按钮（按住大按钮仍说话）。
+        if (visual == VoiceButtonVisual.Idle) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                TextButton(
+                    onClick = { if (hasText) currentOnClearInput() },
+                    enabled = hasText,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = colors.dangerText,
+                        disabledContentColor = colors.text3,
+                    ),
+                    modifier = Modifier.heightIn(min = 44.dp),
+                ) {
+                    Text("← 清空", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+                TextButton(
+                    onClick = { if (hasText) currentOnSendInput() },
+                    enabled = hasText,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = colors.okText,
+                        disabledContentColor = colors.text3,
+                    ),
+                    modifier = Modifier.heightIn(min = 44.dp),
+                ) {
+                    Text("发送 →", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
     }
 }
 
@@ -447,8 +558,9 @@ private fun rememberElapsedSeconds(active: Boolean): Int {
 // ---------------------------------------------------------------------------
 
 /**
- * 顶部栏：左边「退出语音模式」胶囊（返回箭头），右边 Mac 连接点；
- * 第二行是前台 App 胶囊（已连接时）和可选的「离开电脑模式」徽标。
+ * 顶部栏（对齐 iOS VoiceModeView）：
+ * 左边「切换模式」胶囊（双箭头图标）；右边是 Mac 连接点 + 前台 App / 连接中。
+ * 不再单独占一行放「前台」「Mac 已连接」「离开电脑模式」。
  */
 @Composable
 private fun VoiceHeader(
@@ -459,148 +571,62 @@ private fun VoiceHeader(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.backseatColors
-    Column(modifier = modifier.fillMaxWidth()) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(colors.card)
+                .border(1.dp, colors.line, CircleShape)
+                .clickable(role = Role.Button, onClickLabel = "切换到普通模式", onClick = onExit)
+                .heightIn(min = 44.dp)
+                .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ExitPill(onExit = onExit)
-            Spacer(Modifier.weight(1f))
-            ConnectionPill(connected = connected)
+            Text(
+                text = "⇄",
+                color = colors.text,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "切换模式",
+                color = colors.text,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
         }
-        if (connected || remote) {
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (connected) {
-                    Text(
-                        text = "前台",
-                        color = colors.text3,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    FrontAppChip(
-                        frontApp = frontApp,
-                        modifier = Modifier.weight(if (remote) 2f else 1f, fill = false),
-                    )
-                }
-                if (remote) {
-                    Spacer(Modifier.weight(1f))
-                    RemoteModeChip()
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ExitPill(
-    onExit: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = MaterialTheme.backseatColors
-    val shape = RoundedCornerShape(50)
-    Row(
-        modifier = modifier
-            .clip(shape)
-            .background(colors.card)
-            .border(1.dp, colors.line, shape)
-            .clickable(role = Role.Button, onClickLabel = "退出语音模式", onClick = onExit)
-            .heightIn(min = 48.dp)
-            .padding(start = 10.dp, end = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ChevronLeftGlyph(color = colors.textSoft, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(4.dp))
-        Text(
-            text = "退出语音模式",
-            color = colors.text,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun ConnectionPill(
-    connected: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val colors = MaterialTheme.backseatColors
-    val shape = RoundedCornerShape(50)
-    Row(
-        modifier = modifier
-            .clip(shape)
-            .background(colors.card)
-            .heightIn(min = 32.dp)
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
+        Spacer(Modifier.weight(1f))
+        Row(
             modifier = Modifier
-                .size(8.dp)
-                .clip(RoundedCornerShape(50))
-                .background(if (connected) colors.ok else colors.dangerText),
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(
-            text = if (connected) "Mac 已连接" else "未连接",
-            color = if (connected) colors.textSoft else colors.dangerText,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun FrontAppChip(
-    frontApp: String,
-    modifier: Modifier = Modifier,
-) {
-    val colors = MaterialTheme.backseatColors
-    val shape = RoundedCornerShape(50)
-    Row(
-        modifier = modifier
-            .clip(shape)
-            .background(colors.card)
-            .heightIn(min = 32.dp)
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = frontApp.trim().ifEmpty { "跟随前台应用" },
-            color = if (frontApp.isBlank()) colors.text3 else colors.textSoft,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun RemoteModeChip(modifier: Modifier = Modifier) {
-    val colors = MaterialTheme.backseatColors
-    val shape = RoundedCornerShape(50)
-    Row(
-        modifier = modifier
-            .clip(shape)
-            .background(colors.accent.copy(alpha = 0.14f))
-            .heightIn(min = 32.dp)
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = "离开电脑模式",
-            color = colors.accent,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
+                .clip(CircleShape)
+                .background(colors.card)
+                .heightIn(min = 36.dp)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(if (connected) colors.ok else colors.dangerText),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = if (connected) frontApp.trim().ifBlank { "Mac" } else "连接中…",
+                color = colors.textSoft,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 150.dp),
+            )
+        }
     }
 }

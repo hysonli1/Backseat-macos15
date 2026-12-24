@@ -354,3 +354,24 @@ apps/android/app/src/main/java/dev/backseat/android/
   - 面板宽度自适应：`(screenWidth - 56dp).coerceIn(252dp, 280dp)`；键宽按 5 列计算（常规手机约 48.8dp × 44dp）；顶部/底部圆角 26dp；无标题/无分组，点外面/Back 收起；长按键盘键仍可打开完整 22 键表。
 - **验证**：手机（Xiaomi 23078RKD5C / Android 16 / 当前浅色主题）截图 `/private/tmp/phone-allkeys-5x4.png`：18 键全部显示，方向键倒 T 清晰，面板未遮挡常用键行；当前工程 70 单测通过；`android-smoke.sh --skip-install --walk-tabs` 通过。
 - 说明：方向键 `↑` 居中，`← ↓ →` 下一行；其余键环绕；本轮只改 UI 布局，没有改变按键的发送行为。
+
+
+### 第十四波 VoiceMode 完整形态 + 设置页 iOS 分组样式（2026-12-25 02:20）
+
+- **VoiceMode（对齐 `/private/tmp/ios-voice.png` 的真实 iOS 截图）**
+  - 顶栏改为：左「切换模式」胶囊（双箭头，`onExit`），右「前台 App / 连接中」胶囊（绿色/红色圆点）；去掉原来的「退出语音模式」「Mac 已连接」「前台」「离开电脑模式」多行。
+  - 顶部内容区在待机时显示「电脑输入框」预览卡（`VoiceModeScreen` 新增可选 `api/host/port/token`，传了之后只读 `GET /api/input`，进入后立刻读一次、每 2 秒刷新、说话时暂停；失败保留上次值；null=读不出，`""`=空，文本=原文）。取消区 / 发送中 / 外部录音保留原样；错误显示在预览卡底部。
+  - 预览卡下面新增常用键行（复用 `HomeKeysSection`：，/⌘⏎/换行/退格/键盘图标，5×4 所有按键）。
+  - 大按钮待机去掉「松手发送 · 上滑取消」副标题，保留麦克风 +「按住说话」；底部加「← 清空」「发送 →」按钮（`TextButton`）。iOS 原版底边是左右滑提示；Android 做成真正可点的按钮：`VoiceTalkArea` 重构成背景视觉 + 独立手势层 + 底部按钮层；有文本/草稿时着色（红/绿），无文本时灰色禁用。
+  - `AppUiState.hasDraft`：语音结束成功、`sendPrompt`、未提交插入后置 true；`sendKey("enter")`、`clearMacInput`、`sendMacInput` 置 false；新增 `BackseatViewModel.clearMacInput()`（POST `/api/input` text="" submit=false）与 `sendMacInput()`（POST `/api/key` enter，和 iOS `sendInput` 的 press enter 一致）。MainActivity 把 API、host/port/token、hasDraft、onSendKey/onSendText/onClearInput/onSendInput 传入。
+  - **未测（为了保护用户未发送草稿）**：截图中 Mac 输入框里有一份用户正在写的草稿，所以没有真机点击「清空」/「发送」，避免误清空/误发送；输入框预览、按钮显隐、切换模式退出已验证。后续可在安全空输入框上补测这两个按钮及按住手势。
+  - 真机截图：`/private/tmp/phone-voice-new.png`（读到真实 Mac 输入文字，按钮着色）、`/private/tmp/phone-voice-final.png`（不可读状态，与 iOS 截图相同提示）；`切换模式` 能返回普通单页。
+  - 确认「按住说话」的 `talkGesture` 仍保持在独立手势层；`describe` 新底部按钮在 UI 树中可作为普通按钮访问（未点击）。冒烟脚本「退出语音模式」改为「切换模式」，`TESTING.md` 同步。
+
+- **设置页（对齐 `/private/tmp/ios-settings.png`）**
+  - 新增 `ui/theme/IosSettings.kt`：`IosSettingsSection`（组标题在外、圆角卡片、说明在卡片下）、`IosSettingsRow`（标题左/值右/chevron）、`IosSettingsDivider`、`IosSettingsSwitchRow`。
+  - `SettingsTab` 重写为分组：外观 → 快捷操作（快捷短语 `${count} 条显示中` → 对话框）→ 目标应用（输入到 → 目标选择器 + iOS 说明）→ 触控板 → 连接（状态/当前地址/输入到，待审批仅 >0 显示）→ 离开电脑模式 → 工具（麦克风测试）→ 解除配对（红色 destructive 行）→ 版本小字；安全说明作组 footer。
+  - `SettingsAppearanceSection`：外观标题移到卡片外的组标题；三段胶囊非选中项无边框、选中珊瑚橙 1.5dp 描边 + 12% 底；高度 42dp。
+  - `SettingsControlsSection`：iOS 顺序先鼠标灵敏度、三指轻扫、四指轻扫；Android 额外滚动灵敏度、触觉反馈放同卡片下面用分隔线隔开；鼠标/滚动灵敏度改为标题+值行+细 Slider（左「慢」右「快」，自定义圆形 thumb，深浅色下都可读）；三指/四指由大下拉框改为整行选择器（标题 + 当前值 + ▾，点击整行弹 `DropdownMenu`）；新增底部 iOS 手势说明 footer。
+  - 真机验证（Xiaomi 23078RKD5C / Android 16 / 深色）：`/private/tmp/phone-settings-new2.png`（外观/快捷短语/目标应用/触控板顶部）、`/private/tmp/phone-settings-bottom.png`（连接/离开电脑模式/工具/解除配对/安全说明）。70 个单测通过；手机 smoke `--skip-install --walk-tabs` 通过（新设置页仍包含外观 / 解除配对锚点）。
+  - 说明：旧 `SettingsControlsSection` 的说明文案被收敛到 footer；设置项语义和回调不变；表盘/宽度重新使用分组布局。

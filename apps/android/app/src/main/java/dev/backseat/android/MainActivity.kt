@@ -105,6 +105,10 @@ import dev.backseat.android.ui.responsive.BackseatAdaptiveLayout
 import dev.backseat.android.ui.responsive.BackseatBreakpoints
 import dev.backseat.android.ui.responsive.BackseatLayoutMode
 import dev.backseat.android.ui.theme.BackseatTheme
+import dev.backseat.android.ui.theme.IosSettingsDivider
+import dev.backseat.android.ui.theme.IosSettingsRow
+import dev.backseat.android.ui.theme.IosSettingsSection
+import dev.backseat.android.ui.theme.IosSettingsSwitchRow
 import dev.backseat.android.ui.theme.SettingsAppearanceSection
 import dev.backseat.android.ui.theme.SettingsControlsSection
 import dev.backseat.android.ui.theme.backseatColors
@@ -545,6 +549,15 @@ private fun MainScreen(
                 onStopTalk = vm::stopTalk,
                 onCancelTalk = vm::cancelTalk,
                 onExit = { setVoiceMode(false) },
+                api = vm.api,
+                host = state.host,
+                port = port,
+                token = state.token,
+                hasDraft = state.hasDraft,
+                onSendKey = vm::sendKey,
+                onSendText = { text -> vm.sendPrompt(text) },
+                onClearInput = vm::clearMacInput,
+                onSendInput = vm::sendMacInput,
             )
             return@BoxWithConstraints
         }
@@ -1102,125 +1115,105 @@ private fun SettingsTab(
     val phraseStore = rememberPhraseStore()
     val phrases by phraseStore.phrases.collectAsStateWithLifecycle()
     var showPhraseEditor by rememberSaveable { mutableStateOf(false) }
+    val colors = MaterialTheme.backseatColors
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(Modifier.widthIn(max = 640.dp).fillMaxWidth()) {
             SettingsAppearanceSection(settings = appSettings)
-            Spacer(Modifier.height(12.dp))
 
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("快捷短语", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            if (phrases.isEmpty()) "还没有快捷短语，添加后会在主屏显示"
-                            else "${phrases.size} 条显示中 · 点一下就会发送到 Mac",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    TextButton(onClick = { showPhraseEditor = true }) { Text("管理") }
-                }
+            IosSettingsSection(title = "快捷操作") {
+                IosSettingsRow(
+                    title = "快捷短语",
+                    value = "${phrases.size} 条显示中",
+                    onClick = { showPhraseEditor = true },
+                )
             }
-            Spacer(Modifier.height(12.dp))
 
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    Text("目标 App", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "默认跟随 Mac 前台应用；也可以固定到一个 App，Backseat 会先把焦点切过去。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = onPickTarget,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(if (currentTarget.isBlank()) "跟随前台应用" else currentTarget)
-                    }
-                }
+            IosSettingsSection(
+                title = "目标应用",
+                footer = "默认跟随前台：Mac 上哪个应用在最前面，文字就输到哪个，Claude、Codex、Cursor、终端都可以。" +
+                    "选定某个应用后，即使它不在最前面，也会先切过去再输入。",
+            ) {
+                IosSettingsRow(
+                    title = "输入到",
+                    value = if (currentTarget.isBlank()) "跟随 Mac 前台应用" else currentTarget,
+                    onClick = onPickTarget,
+                )
             }
-            Spacer(Modifier.height(12.dp))
 
             SettingsControlsSection(settings = appSettings)
-            Spacer(Modifier.height(12.dp))
 
-            ConnectionCard(state)
-            Spacer(Modifier.height(12.dp))
-
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("离开电脑模式", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "把 Claude Code 审批推到手机；关闭交给 Mac。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(checked = state.remote, onCheckedChange = vm::setRemote)
-                    }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    Text("麦克风测试", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "检查手机输入电平、Mac 走的识别引擎和最近一轮耗时。注意：测试也会真的把结果输入 Mac。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+            IosSettingsSection(title = "连接") {
+                IosSettingsRow(
+                    title = "状态",
+                    value = if (state.connected) "已连接" else "未连接",
+                    valueColor = if (state.connected) colors.okText else colors.dangerText,
+                )
+                IosSettingsDivider()
+                IosSettingsRow(
+                    title = "当前地址",
+                    value = state.host.ifBlank { "—" } + state.port.takeIf { it.isNotBlank() }?.let { ":$it" }.orEmpty(),
+                )
+                IosSettingsDivider()
+                IosSettingsRow(
+                    title = "输入到",
+                    value = state.frontApp.ifBlank { "—" },
+                )
+                if (state.pendingApprovals > 0) {
+                    IosSettingsDivider()
+                    IosSettingsRow(
+                        title = "待审批",
+                        value = "${state.pendingApprovals} 个",
+                        valueColor = colors.warnText,
                     )
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = onShowMicTest,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("打开麦克风测试") }
                 }
             }
-            Spacer(Modifier.height(12.dp))
 
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    Text("连接", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(4.dp))
-                    Text("${state.host}:${state.port}", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        "局域网明文 HTTP；只在家里的 Wi-Fi 或可信 VPN 使用，不要把 8787/8788 暴露到公网。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = vm::disconnect,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("解除配对")
-                    }
-                }
+            IosSettingsSection(
+                title = "离开电脑模式",
+                footer = "把 Claude Code 审批推到手机；关闭交给 Mac。",
+            ) {
+                IosSettingsSwitchRow(
+                    title = "离开电脑模式",
+                    checked = state.remote,
+                    onCheckedChange = vm::setRemote,
+                )
             }
-            Spacer(Modifier.height(12.dp))
+
+            IosSettingsSection(
+                title = "工具",
+                footer = "测试会真的把结果输入 Mac；请先确认当前前台应用。",
+            ) {
+                IosSettingsRow(
+                    title = "麦克风测试",
+                    onClick = onShowMicTest,
+                )
+            }
+
+            IosSettingsSection(
+                footer = "局域网明文 HTTP；只在家里的 Wi-Fi 或可信 VPN 使用，不要把 8787/8788 暴露到公网。",
+            ) {
+                IosSettingsRow(
+                    title = "解除配对",
+                    titleColor = colors.dangerText,
+                    onClick = vm::disconnect,
+                    showChevron = false,
+                )
+            }
 
             Text(
                 "Backseat Android 0.1.0 原型 · 麦克风 16 kHz PCM · 触控板 WebSocket 8788（断线自动回退 HTTP）",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = colors.text3,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 18.dp, bottom = 28.dp),
             )
-
-            Spacer(Modifier.height(24.dp))
         }
     }
 

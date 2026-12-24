@@ -42,6 +42,8 @@ data class AppUiState(
     val status: String = "",
     val error: String? = null,
     val lastText: String? = null,
+    /** 最近一次语音输入或未提交插入后，Mac 输入框里是否有待发送的草稿（语音模式清空/发送用）。 */
+    val hasDraft: Boolean = false,
 )
 
 class BackseatViewModel(application: Application) : AndroidViewModel(application) {
@@ -196,6 +198,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                 lastKind = "",
                 lastProject = "",
                 lastBody = "",
+                hasDraft = false,
             )
         }
     }
@@ -330,6 +333,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                         recording = false,
                         lastText = clean.ifBlank { null },
                         status = if (clean.isBlank()) "已发送" else "识别结果：$clean",
+                        hasDraft = true,
                     )
                 }
             } catch (e: Exception) {
@@ -374,7 +378,13 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             try {
                 api.key(s.host, port, s.token, key)
-                _ui.update { it.copy(error = null, status = "已发送按键：$key") }
+                _ui.update {
+                    it.copy(
+                        error = null,
+                        status = "已发送按键：$key",
+                        hasDraft = if (key == "enter") false else it.hasDraft,
+                    )
+                }
             } catch (e: Exception) {
                 _ui.update { it.copy(error = e.message ?: "按键失败") }
             }
@@ -388,9 +398,39 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             try {
                 api.prompt(s.host, port, s.token, text, submit = false)
-                _ui.update { it.copy(error = null, status = "已把文字输入 Mac") }
+                _ui.update { it.copy(error = null, status = "已把文字输入 Mac", hasDraft = true) }
             } catch (e: Exception) {
                 _ui.update { it.copy(error = e.message ?: "输入失败") }
+            }
+        }
+    }
+
+    /** 语音模式左下「清空」：清掉 Mac 当前输入框（不发送）。 */
+    fun clearMacInput() {
+        val s = _ui.value
+        val port = s.port.toIntOrNull() ?: return
+        if (s.token.isBlank()) return
+        viewModelScope.launch {
+            try {
+                api.setInput(s.host, port, s.token, "", submit = false)
+                _ui.update { it.copy(error = null, status = "已清空", hasDraft = false) }
+            } catch (e: Exception) {
+                _ui.update { it.copy(error = e.message ?: "清空失败") }
+            }
+        }
+    }
+
+    /** 语音模式右下「发送」：在 Mac 上回车提交当前输入框内容（与 iOS 的 press enter 一致）。 */
+    fun sendMacInput() {
+        val s = _ui.value
+        val port = s.port.toIntOrNull() ?: return
+        if (s.token.isBlank()) return
+        viewModelScope.launch {
+            try {
+                api.key(s.host, port, s.token, "enter")
+                _ui.update { it.copy(error = null, status = "已发送", hasDraft = false) }
+            } catch (e: Exception) {
+                _ui.update { it.copy(error = e.message ?: "发送失败") }
             }
         }
     }

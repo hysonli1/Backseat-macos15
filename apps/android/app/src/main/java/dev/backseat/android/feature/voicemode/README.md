@@ -1,14 +1,15 @@
 # 极致语音模式（Voice Mode）
 
 Android 版 `apps/Phone/VoiceMode.swift`：一屏只有一个核心动作「按住说话」。
-纯展示 + 回调，不持有 ViewModel / 网络 / 权限请求，全部状态由宿主传入。
+顶部是「切换模式」+ 前台 App，下面是电脑输入框预览、常用键行、大按钮（底部清空 / 发送）。
+状态和回调仍由宿主（ViewModel）传入；输入框预览在页面内按 2 秒间隔只读 `GET /api/input`（说话时暂停）。
 
 ## 文件
 
 | 文件 | 内容 |
 |---|---|
 | `VoiceModeScreen.kt` | 公开入口 `VoiceModeScreen`；窄屏 / 宽屏布局、顶部状态、`Modifier.talkGesture` 接线、触觉与无障碍语义 |
-| `VoiceModePanels.kt` | 大按钮上方内容区：上滑取消区（进度 / 取消确认）、发送中、外部录音中、已发送文字卡片、错误 / 已取消 / 待机提示 |
+| `VoiceModePanels.kt` | 大按钮上方内容区：上滑取消区、发送中/外部录音中、待机时的「电脑输入框」预览卡（读取失败/空/不可读/错误提示） |
 | `VoiceModeVisuals.kt` | 大按钮各视觉状态、自绘图标（麦克风 / ✕ / ✓ / 返回）、录音波形、徽标、虚线圆角框、`formatElapsed` |
 | `VoiceModePreviews.kt` | 8 个 `@Preview`（浅色待机、深色已发送、错误、未连接、未授权、平板宽屏、深浅手势态），不访问网络 |
 
@@ -30,8 +31,13 @@ fun VoiceModeScreen(
     onCancelTalk: () -> Unit,
     onExit: () -> Unit,
     modifier: Modifier = Modifier,
-    remote: Boolean = false,          // 可选：顶部「离开电脑模式」徽标
+    remote: Boolean = false,          // 保留兼容；新版顶部不再显示「离开电脑模式」徽标
     applySafeInsets: Boolean = true,  // 可选：页面内部处理状态栏 / 导航栏安全区
+    api: BackseatApi? = null,         // 可选：传了才会轮询电脑输入框预览
+    host: String = "", port: Int = 0, token: String = "",
+    hasDraft: Boolean = false,        // 最近一轮语音/插入后有未发送草稿（启用清空/发送）
+    onSendKey: (String) -> Unit = {}, onSendText: (String) -> Unit = {},
+    onClearInput: () -> Unit = {}, onSendInput: () -> Unit = {},
 )
 ```
 
@@ -68,6 +74,8 @@ if (voiceMode) {
 入口按钮（哪里展示「极致语音模式」）由宿主决定，页面本身只提供 `onExit`。
 
 - `onCancelTalk` 必须接真正的取消：`BackseatViewModel.cancelTalk()`（`VoiceSession.cancelRound()` + `/api/mic/end cancel=true`）；不要拿 `stopTalk` 代替，否则上滑取消仍会把这一轮发到 Mac。
+- 大按钮底部「清空 / 发送」是真正可点的文字按钮（iOS 原版是左右滑手势）：仅在 `hasText = hasDraft || 输入框预览非空` 时可用；分别接 `vm::clearMacInput`（POST `/api/input` 置空）和 `vm::sendMacInput`（按 Mac `enter`）。
+- 输入框预览：`macText == null` 表示当前 App 读不出输入框（如终端），`""` 表示能读但为空；错误优先以红字显示在卡片底部。
 - 若放进已有 `Scaffold` 的 `padding` 里：传 `applySafeInsets = false` 或
   `Modifier.padding(padding).consumeWindowInsets(padding)`，避免重复留白。
 - 深色 / 浅色自动跟随外层 `BackseatTheme`（使用 `MaterialTheme.backseatColors`）。
