@@ -104,11 +104,11 @@ apps/android/app/src/main/java/dev/backseat/android/
 
 | ID | 任务 | 输出 / 文件 | 验收 |
 |---|---|---|---|
-| T0.1 | 固定工程配置、wrapper、忽略 `local.properties/build` | `apps/android/**` | `./gradlew :app:assembleDebug` 在 JDK 21 + SDK 35 可复现 |
+| T0.1 `[x]` | 固定工程配置、wrapper、忽略 `local.properties/build` | `apps/android/**` | `./gradlew :app:assembleDebug` 在 JDK 21 + SDK 35 可复现 |
 | T0.2 `~` | 收敛协议契约：所有 HTTP 方法、JSON 字段、错误、超时；补充 WebSocket | `data/BackseatApi.kt`, `data/Models.kt` | 对 Mac 当前版本跑通配对/state/key/mic/prompt；单测使用 MockWebServer |
-| T0.3 | 应用壳与 Navigation：Pair → Main；底部/侧边导航占位 | `App.kt`, `MainActivity.kt`, `ui/` | 手机上单栏可运行；平板断点留接口 |
-| T0.4 | 设备测试说明（小米特殊设置、adb、权限） | `apps/android/README.md` | 新同事/代理按文档可安装并连接 |
-| T0.5 `~` | 把原型 4 文件移到目录结构，保留现有行为 | 全工程 | 原型功能回归通过；便于后续并行 |
+| T0.3 `~` | 应用壳与 Navigation：Pair → Main；底部/侧边导航占位 | `App.kt`, `MainActivity.kt`, `ui/` | 手机上单栏可运行；平板断点留接口 |
+| T0.4 `[x]` | 设备测试说明（小米特殊设置、adb、权限） | `apps/android/README.md` | 新同事/代理按文档可安装并连接 |
+| T0.5 `[x]` | 把原型 4 文件移到目录结构，保留现有行为 | 全工程 | 原型功能回归通过；便于后续并行 |
 
 ### P1 连接、发现、基础状态
 

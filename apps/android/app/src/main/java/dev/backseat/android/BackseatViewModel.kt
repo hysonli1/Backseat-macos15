@@ -3,6 +3,8 @@ package dev.backseat.android
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.backseat.android.audio.VoiceSession
+import dev.backseat.android.data.BackseatApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -97,7 +99,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                 val token = if (override.isNotBlank()) {
                     override
                 } else {
-                    api.pair(host, port, s.code.trim())
+                    api.pair(host, port, s.code.trim()).token
                 }
                 // 配对成功不等于 token 可用；拿一次 state 验证，也顺便填上前台 App。
                 val mac = api.state(host, port, token)
@@ -117,7 +119,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                         connected = true,
                         busy = false,
                         frontApp = mac.frontApp,
-                        pendingApprovals = mac.pendingApprovals,
+                        pendingApprovals = mac.pending.size,
                         remote = mac.remote,
                         status = "已连接",
                         error = null,
@@ -178,7 +180,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                             it.copy(
                                 connected = true,
                                 frontApp = mac.frontApp,
-                                pendingApprovals = mac.pendingApprovals,
+                                pendingApprovals = mac.pending.size,
                                 remote = mac.remote,
                             )
                         }

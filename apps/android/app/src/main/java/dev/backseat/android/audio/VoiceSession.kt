@@ -1,9 +1,11 @@
-package dev.backseat.android
+package dev.backseat.android.audio
 
 import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import dev.backseat.android.data.ApiException
+import dev.backseat.android.data.BackseatApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -106,7 +108,7 @@ class VoiceSession(
         }
         val lastSeq = sequence - 1
         try {
-            api.endMic(host, port, token, id, lastSeq, submit = false, cancel = false)
+            api.endMic(host, port, token, id, lastSeq, submit = false, cancel = false).text
         } finally {
             scope.cancel()
         }
