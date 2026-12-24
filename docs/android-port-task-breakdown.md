@@ -42,11 +42,20 @@
 - **真实审批验证**：从本机发一个模拟 `PermissionRequest`（Bash / `git push origin main`），手机收到 1 条 pending，显示高风险红色卡片；点「拒绝」后 Mac hook 收到 `decision.behavior = deny`，手机队列清空，Mac pending 归 0。
 - 当前共有 tab：语音 / 触控板 / 审批 / 收件箱 / 设置（手机底部 5 个 tab）；宽屏仍为左侧栏。
 
+### 第三波并行/集成（2026-12-24 晚）
+
+- **设置与主题**：`data/AppSettings.kt` + `ui/theme/`（settings 子代理）已接根主题和设置页：外观（跟随系统/浅色/深色）、触觉反馈、鼠标/滚动灵敏度、三指/四指动作、目标 App 都持久化到 `backseat_settings`。真机已切换浅色 → 深色，深色（近黑背景 + 珊瑚橙）生效。当前只有 `themeMode` 被 UI 消费；灵敏度、三/四指、触觉开关、目标 App 存储值尚未接入触控板/Talk/目标切换（目标 App 选择同时写这个存储）。
+- **后台语音前台服务**：`service/VoiceForegroundService.kt` + Manifest 权限；按住说话真正开始采集后启动前台服务，通知含「结束并发送 / 取消 / 打开 Backseat」；真机按住说话中验证服务 `isForeground=true`、`types=0x80`（microphone）、通知 ID 1001、3 个动作；松手后服务停止。修复了快速点按导致 `ForegroundServiceDidNotStartInTimeException` 的 race：服务改为在录音开始后启动，并用 `startService` 取代 `startForegroundService`。快速点按后 PID 不变、未再崩溃。
+- **审批通知/磁贴**：`feature/notifications/` 已接轮询：真实 pending `git push origin main` 时生成高优先级「⚠ 高风险审批 · chat」通知，带 允许/拒绝/交回电脑 动作；通知内点按动作尚未真机点过（App 内审批拒绝已验证）。点击通知深链切 tab 还没接。快捷设置磁贴（打开 App）已编译，尚未在设置面板实际添加测试。
+- **自动化测试**：`app/src/test` 7 个测试类、66 个 JUnit 用例全部通过（`./gradlew :app:testDebugUnitTest`）；`scripts/android-smoke.sh` 支持安装/冷启动/关键文本/tab 遍历，QA 子代理已在真机跑通默认和 `--walk-tabs`。新增 `TESTING.md`。
+- 深色主题切换测试后手机 USB 暂时掉线，主题模式可能仍停在「深色」；可在设置 → 外观改回「跟随系统」。
+
 ### 尚未开始 / 下一步
 
-- 平板双栏/大屏触控板专项布局、极简语音模式、后台/通知、Android 14+ 麦克风前台服务、通知动作/快捷设置磁贴还没做。
-- 真机待验收：长按拖拽/捏合/惯性、逐键、Mac 输入框写回、短语发送、离线语音识别、麦克风测试录音、目标 App 切换、平板设备。
-- 设置持久化、断线重连细节、完整 QA/单元测试、发布签名/图标还没做。
+- 平板双栏/大屏触控板专项布局、极简语音模式、iOS 视觉对齐还没做。
+- 真机待验收：长按拖拽/捏合/惯性、逐键、Mac 输入框写回、短语发送、离线语音识别、麦克风测试录音、目标 App 切换、平板设备、真正的后台/息屏说话、通知动作/磁贴。
+- 灵敏度/三指四指/触觉设置接入实际手势；目标 App 对话框初始值读取 `AppSettings`、通知深链、设置持久化细节；断线重连细节；发布签名/图标。
+- Robolectric/Compose 仪器测试、Android 12/14/16 与平板矩阵还没补。
 
 ## 1. 移植边界
 

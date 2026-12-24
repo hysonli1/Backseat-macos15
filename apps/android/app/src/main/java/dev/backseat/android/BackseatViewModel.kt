@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import dev.backseat.android.audio.VoiceSession
 import dev.backseat.android.data.BackseatApi
 import dev.backseat.android.data.PendingApproval
+import dev.backseat.android.feature.notifications.BackseatNotifications
+import dev.backseat.android.service.VoiceForegroundService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,6 +69,10 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
     }
 
     init {
+        VoiceForegroundService.setTalkActionListener(object : VoiceForegroundService.TalkActionListener {
+            override fun onStopRequested() = stopTalk()
+            override fun onCancelRequested() = cancelTalk()
+        })
         if (_ui.value.token.isNotBlank()) startPolling()
     }
 
@@ -128,6 +134,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                         error = null,
                     )
                 }
+                BackseatNotifications.syncApprovals(getApplication(), mac.pending, host, port, token)
                 startPolling()
             } catch (e: Exception) {
                 _ui.update {
@@ -143,6 +150,8 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun disconnect() {
+        VoiceForegroundService.stop(getApplication())
+        BackseatNotifications.cancelAllApprovals(getApplication())
         pollJob?.cancel()
         pollJob = null
         talkGeneration++
@@ -189,6 +198,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                                 remote = mac.remote,
                             )
                         }
+                        BackseatNotifications.syncApprovals(getApplication(), mac.pending, s.host, port, s.token)
                     } catch (_: Exception) {
                         _ui.update { it.copy(connected = false) }
                     }
@@ -215,7 +225,6 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                 status = "正在开麦…",
             )
         }
-
         startJob = viewModelScope.launch {
             var micStarted = false
             try {
@@ -223,6 +232,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                 micStarted = true
 
                 if (!held || generation != talkGeneration) {
+                    if (generation == talkGeneration) VoiceForegroundService.stop(getApplication())
                     api.endMic(s.host, port, s.token, id, -1, cancel = true)
                     return@launch
                 }
@@ -235,6 +245,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                         session.stop()
                     } catch (_: Exception) {
                     }
+                    if (generation == talkGeneration) VoiceForegroundService.stop(getApplication())
                     return@launch
                 }
 
@@ -245,6 +256,10 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                         status = if (engine == "ime") "正在说话…（手机声音 → Mac 输入法）" else "正在说话…（Mac 内置识别）",
                     )
                 }
+                // 只有真正开始采集后才启动前台服务；快速点按不会触发 start/stop 竞争。
+                VoiceForegroundService.start(getApplication()) { message ->
+                    _ui.update { it.copy(error = message) }
+                }
             } catch (e: Exception) {
                 if (micStarted) {
                     try {
@@ -254,6 +269,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                 }
                 if (generation == talkGeneration) {
                     held = false
+                    VoiceForegroundService.stop(getApplication())
                     _ui.update {
                         it.copy(
                             recording = false,
@@ -269,6 +285,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
     fun stopTalk() {
         if (!held) return
         held = false
+        VoiceForegroundService.stop(getApplication())
         val session = voice
         if (session == null) {
             _ui.update { it.copy(recording = false, status = "已取消") }
@@ -303,6 +320,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
     fun cancelTalk() {
         if (!held) return
         held = false
+        VoiceForegroundService.stop(getApplication())
         talkGeneration++
         val session = voice
         voice = null
@@ -356,6 +374,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             try {
                 api.approval(s.host, port, s.token, approval.id, decision)
+                BackseatNotifications.cancelApproval(getApplication(), approval.id)
                 _ui.update {
                     it.copy(
                         pending = it.pending.filterNot { item -> item.id == approval.id },
@@ -412,6 +431,8 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
     override fun onCleared() {
         talkGeneration++
         held = false
+        VoiceForegroundService.stop(getApplication())
+        VoiceForegroundService.setTalkActionListener(null)
         pollJob?.cancel()
         startJob?.cancel()
         voice?.abort()

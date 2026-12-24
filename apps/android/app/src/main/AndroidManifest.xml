@@ -9,6 +9,14 @@
          NEARBY_WIFI_DEVICES，详见 data/Discovery.kt 的权限说明。 -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
+    <!-- 通知与后台语音（notify，task-8）：
+         - FOREGROUND_SERVICE / FOREGROUND_SERVICE_MICROPHONE：Android 14+ 麦克风前台服务（按住说话）必需；
+         - POST_NOTIFICATIONS：Android 13+ 通知运行时权限，由 MainActivity 引导申请；
+           未授权时语音前台服务仍可运行（通知不显示），所有通知 helper 安静跳过，不崩溃。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:allowBackup="true"
         android:label="Backseat"
@@ -23,5 +31,30 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 按住说话期间的麦克风前台服务（type=microphone）。由 ViewModel 在 startTalk/stopTalk 调用
+             VoiceForegroundService.start(context) / stop(context)；通知动作「结束并发送 / 取消」回到本服务。 -->
+        <service
+            android:name=".service.VoiceForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="microphone"
+            android:stopWithTask="false" />
+
+        <!-- 审批通知内联动作（允许 / 拒绝 / 交回电脑）：只接受本 App 的显式 PendingIntent。 -->
+        <receiver
+            android:name=".feature.notifications.ApprovalActionReceiver"
+            android:exported="false" />
+
+        <!-- 快捷设置磁贴：打开 Backseat；由系统以 BIND_QUICK_SETTINGS_TILE 绑定。 -->
+        <service
+            android:name=".feature.notifications.QuickSettingsTileService"
+            android:exported="true"
+            android:icon="@android:drawable/ic_btn_speak_now"
+            android:label="Backseat"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

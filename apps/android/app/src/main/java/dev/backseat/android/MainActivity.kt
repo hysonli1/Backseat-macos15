@@ -2,6 +2,7 @@ package dev.backseat.android
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -48,8 +49,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.Typography
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,7 +60,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -70,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.backseat.android.data.rememberAppSettings
 import dev.backseat.android.data.DiscoveredMac
 import dev.backseat.android.data.DiscoveryEvent
 import dev.backseat.android.data.MacDiscovery
@@ -80,10 +79,15 @@ import dev.backseat.android.feature.keys.MacInputSyncPanel
 import dev.backseat.android.feature.keys.PhraseSection
 import dev.backseat.android.feature.keys.rememberPhraseStore
 import dev.backseat.android.feature.mictest.MicTestScreen
+import dev.backseat.android.feature.notifications.BackseatNotifications
 import dev.backseat.android.feature.target.TargetPickerDialog
 import dev.backseat.android.feature.talk.rememberTalkGestureState
 import dev.backseat.android.feature.talk.talkGesture
 import dev.backseat.android.feature.trackpad.TrackpadScreen
+import dev.backseat.android.ui.theme.BackseatTheme
+import dev.backseat.android.ui.theme.SettingsAppearanceSection
+import dev.backseat.android.ui.theme.SettingsControlsSection
+import dev.backseat.android.ui.theme.backseatColors
 import kotlinx.coroutines.flow.collect
 
 class MainActivity : ComponentActivity() {
@@ -93,7 +97,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            BackseatTheme {
+            val appSettings = rememberAppSettings()
+            val appearance by appSettings.state.collectAsStateWithLifecycle()
+            BackseatTheme(themeMode = appearance.themeMode) {
                 BackseatApp(viewModel)
             }
         }
@@ -106,24 +112,6 @@ private enum class MainTab(val label: String) {
     APPROVALS("审批"),
     INBOX("收件箱"),
     SETTINGS("设置"),
-}
-
-@Composable
-private fun BackseatTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = lightColorScheme(
-            primary = Color(0xFF0B7A5A),
-            onPrimary = Color.White,
-            primaryContainer = Color(0xFFD2F4E5),
-            onPrimaryContainer = Color(0xFF002117),
-            secondary = Color(0xFF4E6357),
-            background = Color(0xFFF6F8F6),
-            surface = Color.White,
-            error = Color(0xFFB3261E),
-        ),
-        typography = Typography(),
-        content = content,
-    )
 }
 
 @Composable
@@ -327,14 +315,24 @@ private fun MainScreen(state: AppUiState, vm: BackseatViewModel) {
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasMicPermission = granted
     }
+    val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) {
         if (!hasMicPermission) permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
+    LaunchedEffect(hasMicPermission) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            hasMicPermission &&
+            !BackseatNotifications.hasNotificationPermission(context)
+        ) {
+            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
+    val appSettings = rememberAppSettings()
     var tab by rememberSaveable { mutableStateOf(MainTab.TALK) }
     var showTargetPicker by remember { mutableStateOf(false) }
     var showMicTest by remember { mutableStateOf(false) }
-    var currentTarget by remember { mutableStateOf("") }
+    var currentTarget by remember { mutableStateOf(appSettings.snapshot().targetAppBundle) }
     val port = state.port.toIntOrNull() ?: 8787
 
     if (showTargetPicker) {
@@ -346,6 +344,7 @@ private fun MainScreen(state: AppUiState, vm: BackseatViewModel) {
             currentTarget = currentTarget,
             onSelected = { bundle, _ ->
                 currentTarget = bundle
+                appSettings.setTargetAppBundle(bundle)
                 showTargetPicker = false
             },
             onDismiss = { showTargetPicker = false },
@@ -574,17 +573,24 @@ private fun TalkTab(
             } else {
                 Modifier.clickable { requestMicPermission() }
             }
+            val backseatColors = MaterialTheme.backseatColors
+            val talkBackground = when {
+                gesture.cancelArmed -> backseatColors.dangerBg
+                state.recording -> backseatColors.warn
+                else -> MaterialTheme.colorScheme.primaryContainer
+            }
+            val talkTextColor = when {
+                gesture.cancelArmed -> backseatColors.dangerText
+                state.recording -> backseatColors.warnText
+                else -> MaterialTheme.colorScheme.onPrimaryContainer
+            }
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(220.dp)
                     .clip(RoundedCornerShape(32.dp))
-                    .background(
-                        if (gesture.cancelArmed) Color(0xFFFFE0DD)
-                        else if (state.recording) Color(0xFFF7D58B)
-                        else MaterialTheme.colorScheme.primaryContainer,
-                    )
+                    .background(talkBackground)
                     .then(talkModifier),
                 contentAlignment = Alignment.Center,
             ) {
@@ -595,6 +601,7 @@ private fun TalkTab(
                         else "按住说话",
                         fontSize = 28.sp,
                         fontWeight = FontWeight.Bold,
+                        color = talkTextColor,
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
@@ -603,7 +610,7 @@ private fun TalkTab(
                         else if (state.recording) "正在把手机声音传给 Mac…"
                         else "手机当无线麦克风 · 上滑取消",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = talkTextColor.copy(alpha = 0.75f),
                         textAlign = TextAlign.Center,
                     )
                 }
@@ -731,6 +738,7 @@ private fun SettingsTab(
     onPickTarget: () -> Unit,
     onShowMicTest: () -> Unit,
 ) {
+    val appSettings = rememberAppSettings()
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -741,6 +749,10 @@ private fun SettingsTab(
         Column(Modifier.widthIn(max = 640.dp).fillMaxWidth()) {
             ConnectionCard(state)
             Spacer(Modifier.height(16.dp))
+            SettingsAppearanceSection(settings = appSettings)
+            Spacer(Modifier.height(12.dp))
+            SettingsControlsSection(settings = appSettings)
+            Spacer(Modifier.height(12.dp))
 
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
@@ -837,7 +849,10 @@ private fun ConnectionCard(state: AppUiState) {
                     Modifier
                         .size(10.dp)
                         .clip(CircleShape)
-                        .background(if (state.connected) Color(0xFF27A36A) else Color(0xFFB0B7B2)),
+                        .background(
+                            if (state.connected) MaterialTheme.backseatColors.ok
+                            else MaterialTheme.backseatColors.text3,
+                        ),
                 )
                 Spacer(Modifier.size(8.dp))
                 Text(
@@ -860,7 +875,7 @@ private fun ConnectionCard(state: AppUiState) {
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "有 ${state.pendingApprovals} 个 Claude Code 审批等待处理",
-                    color = Color(0xFFB26A00),
+                    color = MaterialTheme.backseatColors.warnText,
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
