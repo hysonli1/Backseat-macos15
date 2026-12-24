@@ -53,7 +53,8 @@ adb shell getprop ro.build.version.release
 - 常用键：回车、退格、Esc、Tab（`/api/key`）
 - 文字输入：`/api/prompt`
 - mDNS 发现（`_backseat._tcp`）与手动地址/配对码并存
-- 「语音 / 触控板 / 审批 / 收件箱 / 设置」五个 tab；手机底部 tab；720–999dp 左侧 tab 栏；≥1000dp 真正双栏（左语音、右触控板/审批/收件箱/设置）
+- 手机 compact（<720dp）退出语音模式后是 **iOS 风格单页**：header（连接胶囊/离开电脑/语音模式 + 审批/收件箱/Mac 输入框/设置）→ 状态卡 → 内嵌可交互触控板 → 快捷短语 → 常用键行 → 底部紧凑说话条；子页复用设置/审批/收件箱/Mac 输入框/全屏触控板
+- 宽屏：720–999dp 左侧 tab 栏；≥1000dp 真正双栏（左语音、右触控板/审批/收件箱/设置）
 - 触控板：单指移动、单击/双击/三击、两指滚动、两指轻点右键、左/右键按钮；v2 已加 WebSocket 低延迟、长按 0.45s 拖拽、双指捏合缩放、fling 惯性
 - 目标 App 选择器（`/api/apps`、`/api/target`）
 - 审批页与高风险提示（`/api/approval`），离开电脑模式 `/api/mode`
@@ -71,8 +72,9 @@ adb shell getprop ro.build.version.release
 - 默认进入极致语音模式并记住上次选择（对齐 iOS `voiceMode`）；审批 pending 时在语音页/任意非审批 tab 自动弹出底部审批卡（拒绝/允许/交回电脑）
 - 审批通知深链：点击通知打开审批 tab（EXTRA_OPEN_TAB / EXTRA_APPROVAL_ID，onCreate/onNewIntent）
 - 自适应应用图标：珊瑚橙底 + 白色麦克风
+- 手机单页内嵌触控板（`TrackpadScreen` 新增 `embedded/onExpand/showHeader` 可选参数）、全屏触控板子页、所有按键底部弹层、快捷短语编辑对话框
 
-2026-12-24 已在 Xiaomi 23078RKD5C（Android 16）真机验证：token 与 4 位配对码连接、mDNS 发现、按住说话由 Mac 微信输入法成功插入文字、上滑取消、WebSocket 触控板移动、审批拒绝真实 hook、浅/深色主题切换、说话期间前台服务通知、审批高优先级通知、快速点按无崩溃、极致语音模式（发送/取消/返回）、手机横屏 MEDIUM 侧栏与模拟宽屏双栏等已通过；其余见任务拆解。
+2026-12-24 已在 Xiaomi 23078RKD5C（Android 16）真机验证：token 与 4 位配对码连接、mDNS 发现、按住说话由 Mac 微信输入法成功插入文字、上滑取消、WebSocket 触控板移动、审批拒绝真实 hook、浅/深色主题切换、说话期间前台服务通知、审批高优先级通知、快速点按无崩溃、极致语音模式（发送/取消/返回）、手机横屏 MEDIUM 侧栏与模拟宽屏双栏、手机 iOS 风格单页（内嵌触控板/子页/所有按键/短语/上滑取消/审批弹层/深链/旋转/深浅色）等已通过；其余见任务拆解。
 
 ## 还没有做 / 待完善
 
@@ -80,7 +82,7 @@ adb shell getprop ro.build.version.release
 - 离线收件箱语音识别的真机验收
 - 真正的后台/息屏说话真机验证、通知内联动作点击、快捷设置磁贴真机添加
 - 健壮的断线重连/长轮询、目标 App 切换/多指手势真机验证
-- iOS 视觉完全对齐（退出语音模式后的普通主界面仍是 tab 式，还未改成 iOS header + 内嵌触控板的单页）
+- iOS 视觉继续打磨：设置页 / 审批弹层 / 触控板仍是 Material 风格卡片，离 iOS 原版还有细节差异
 - Robolectric / Compose 仪器测试、平板矩阵、发布签名
 
 测试与冒烟：

@@ -42,6 +42,9 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -54,6 +57,7 @@ import dev.backseat.android.data.InputSocketClient
 import dev.backseat.android.data.InputSocketProtocol
 import dev.backseat.android.data.InputSocketState
 import dev.backseat.android.data.rememberAppSettings
+import dev.backseat.android.ui.theme.backseatColors
 import java.util.Locale
 
 /**
@@ -75,6 +79,13 @@ import java.util.Locale
  *
  * 建议把它放进高度有界的容器（例如 Scaffold 内容区 + fillMaxSize）；
  * 中间触控区用 weight 撑满剩余高度，最小 240dp。
+ *
+ * 嵌入模式（[embedded] = true，供 compact 手机主屏的单页卡片使用）：只换外观与信息密度——
+ * 自绘卡片底（[backseatColors] 的 card/pad）、顶部「触控板 + 全屏」小标题行、精简手势提示、
+ * 隐藏地址 / 当前设置 / 长说明；WebSocket 通道、设置读取、手势与按钮回调完全复用同一套实现。
+ * 宿主必须给嵌入模式一个有界高度（例如 `Modifier.fillMaxWidth().height(364.dp)`），
+ * 且该高度在 `verticalScroll` 里也应显式传入，避免触控区 `weight` 拿到无限高度。
+ * [showHeader] = false 仅给「全屏触控板」子页用：此时由宿主自己画返回栏 / 标题，其余与默认全屏一致。
  */
 @Composable
 fun TrackpadScreen(
@@ -83,6 +94,9 @@ fun TrackpadScreen(
     port: Int,
     token: String,
     modifier: Modifier = Modifier,
+    embedded: Boolean = false,
+    onExpand: (() -> Unit)? = null,
+    showHeader: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
     val taps = remember { TapTracker() }
@@ -141,71 +155,136 @@ fun TrackpadScreen(
         }
     }
 
-    val padShape = RoundedCornerShape(24.dp)
-    val socketText = remember(socketState, port, enabled) { socketStatusText(socketState, port, enabled) }
+    val colors = MaterialTheme.backseatColors
+    val padShape = RoundedCornerShape(if (embedded) 16.dp else 24.dp)
+    val socketText = remember(socketState, port, enabled, embedded) {
+        if (embedded) {
+            compactSocketStatusText(socketState, port, enabled)
+        } else {
+            socketStatusText(socketState, port, enabled)
+        }
+    }
     val socketColor = when {
         !enabled -> MaterialTheme.colorScheme.onSurfaceVariant
         socketState is InputSocketState.Connected -> MaterialTheme.colorScheme.primary
         socketState is InputSocketState.Disconnected -> MaterialTheme.colorScheme.error
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
+    val cardShape = RoundedCornerShape(24.dp)
+    val containerModifier = if (embedded) {
+        modifier
+            .fillMaxSize()
+            .clip(cardShape)
+            .background(colors.card)
+            .border(1.dp, colors.line, cardShape)
+    } else {
+        modifier.fillMaxSize()
+    }
 
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = containerModifier.padding(
+            horizontal = if (embedded) 8.dp else 16.dp,
+            vertical = if (embedded) 8.dp else 10.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(if (embedded) 6.dp else 10.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            Column(Modifier.weight(1f)) {
+        if (embedded) {
+            // 嵌入紧凑主屏时的卡片标题行：标题在左，「全屏」入口在右（对齐 iOS 触控板卡片）。
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(28.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     text = "触控板",
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
+                    color = colors.text3,
+                    modifier = Modifier.semantics { heading() },
                 )
-                Text(
-                    text = "单指移动 · 轻点单击 · 长按拖拽 · 双指滚动/捏合 · 双指轻点右键 · 三/四指轻扫",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Spacer(Modifier.weight(1f))
+                if (onExpand != null) {
+                    Surface(
+                        onClick = onExpand,
+                        shape = CircleShape,
+                        color = colors.raised,
+                        contentColor = colors.text,
+                        modifier = Modifier
+                            .height(28.dp)
+                            .semantics { contentDescription = "全屏触控板" },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            ExpandGlyph(Modifier.size(13.dp), colors.textSoft)
+                            Text(
+                                text = "全屏",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textSoft,
+                            )
+                        }
+                    }
+                }
             }
-            if (enabled) {
-                Text(
-                    text = "$host:$port · ws:${InputSocketProtocol.socketPort(port)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 8.dp, bottom = 2.dp),
-                )
+        } else if (showHeader) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "触控板",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "单指移动 · 轻点单击 · 长按拖拽 · 双指滚动/捏合 · 双指轻点右键 · 三/四指轻扫",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (enabled) {
+                    Text(
+                        text = "$host:$port · ws:${InputSocketProtocol.socketPort(port)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 8.dp, bottom = 2.dp),
+                    )
+                }
             }
         }
 
         // WebSocket 连接状态：连接中 / 已连接 / 断开（HTTP 回退，拖拽与缩放禁用）/ 重连。
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(socketColor),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = socketText,
-                style = MaterialTheme.typography.bodySmall,
-                color = socketColor,
-                modifier = Modifier.weight(1f),
-            )
-            if (enabled && socketState is InputSocketState.Disconnected) {
-                TextButton(
-                    onClick = { socket.connect() },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                ) {
-                    Text("立即重连", style = MaterialTheme.typography.labelMedium)
+        // 嵌入模式连接正常时隐藏这一行，把高度留给触控区；断开 / 回退时仍然明确提示。
+        if (!embedded || !wsReady || !enabled) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(socketColor),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = socketText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = socketColor,
+                    modifier = Modifier.weight(1f),
+                )
+                if (enabled && socketState is InputSocketState.Disconnected) {
+                    TextButton(
+                        onClick = { socket.connect() },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) {
+                        Text("立即重连", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
         }
@@ -214,10 +293,14 @@ fun TrackpadScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .heightIn(min = 240.dp)
+                .heightIn(min = if (embedded) 180.dp else 240.dp)
                 .clip(padShape)
-                .background(MaterialTheme.colorScheme.surface)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, padShape)
+                .background(if (embedded) colors.pad else MaterialTheme.colorScheme.surface)
+                .border(
+                    1.dp,
+                    if (embedded) colors.padLine else MaterialTheme.colorScheme.outlineVariant,
+                    padShape,
+                )
                 .then(
                     if (enabled) {
                         Modifier.pointerInput(sender, taps) {
@@ -234,10 +317,14 @@ fun TrackpadScreen(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            val dotColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.20f)
+            val dotColor = if (embedded) {
+                colors.padDot
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.20f)
+            }
             Canvas(Modifier.matchParentSize()) {
-                val step = 20.dp.toPx()
-                val radius = 1.1.dp.toPx()
+                val step = if (embedded) 18.dp.toPx() else 20.dp.toPx()
+                val radius = if (embedded) 1.dp.toPx() else 1.1.dp.toPx()
                 var y = step / 2f
                 while (y < size.height) {
                     var x = step / 2f
@@ -249,35 +336,41 @@ fun TrackpadScreen(
                 }
             }
             Column(
-                modifier = Modifier.padding(20.dp),
+                modifier = Modifier.padding(if (embedded) 12.dp else 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(if (embedded) 3.dp else 6.dp),
             ) {
                 Text(
                     text = if (enabled) "在此滑动" else "未连接 Mac",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = if (embedded) {
+                        MaterialTheme.typography.titleSmall
+                    } else {
+                        MaterialTheme.typography.titleMedium
+                    },
                     color = if (enabled) {
-                        MaterialTheme.colorScheme.onSurface
+                        if (embedded) colors.text else MaterialTheme.colorScheme.onSurface
                     } else {
                         MaterialTheme.colorScheme.error
                     },
                 )
                 Text(
-                    text = when {
-                        !enabled -> "先配对并连接 Mac，再使用触控板"
-                        wsReady -> "单指移动指针，轻点单击\n按住 0.45 秒后拖动 = 拖拽\n两指滑动滚动，捏合缩放\n两指轻点 = 右键\n" +
-                            "三指轻扫：${settingsState.threeFingerAction.label}\n四指轻扫：${settingsState.fourFingerAction.label}"
-                        else -> "单指移动 / 单击、双指滚动、双指轻点右键\n当前走 HTTP 回退（延迟略高）\n" +
-                            "三指轻扫：${settingsState.threeFingerAction.label}\n四指轻扫：${settingsState.fourFingerAction.label}"
+                    text = padHintText(embedded, enabled, wsReady, settingsState),
+                    style = if (embedded) {
+                        MaterialTheme.typography.bodySmall
+                    } else {
+                        MaterialTheme.typography.bodyMedium
                     },
-                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
-                    lineHeight = 22.sp,
+                    lineHeight = if (embedded) 17.sp else 22.sp,
                 )
                 if (enabled && !wsReady) {
                     Text(
-                        text = "按住拖拽 / 捏合缩放 / 惯性 / 打开 App：等待 WebSocket 连接后可用\n三/四指快捷键仍可走 HTTP 回退",
+                        text = if (embedded) {
+                            "拖拽 / 缩放 / 打开 App 等待 WebSocket 连接后可用"
+                        } else {
+                            "按住拖拽 / 捏合缩放 / 惯性 / 打开 App：等待 WebSocket 连接后可用\n三/四指快捷键仍可走 HTTP 回退"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         textAlign = TextAlign.Center,
@@ -302,18 +395,20 @@ fun TrackpadScreen(
                     color = MaterialTheme.colorScheme.error,
                 )
             }
-            Text(
-                text = "当前设置：鼠标灵敏度 ${formatSensitivity(settingsState.mouseSensitivity)}× · " +
-                    "滚动灵敏度 ${formatSensitivity(settingsState.scrollSensitivity)}× · " +
-                    "触觉反馈${if (settingsState.hapticEnabled) "已开启" else "已关闭"}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (!embedded) {
+                Text(
+                    text = "当前设置：鼠标灵敏度 ${formatSensitivity(settingsState.mouseSensitivity)}× · " +
+                        "滚动灵敏度 ${formatSensitivity(settingsState.scrollSensitivity)}× · " +
+                        "触觉反馈${if (settingsState.hapticEnabled) "已开启" else "已关闭"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (embedded) 8.dp else 12.dp),
         ) {
             FilledTonalButton(
                 onClick = {
@@ -324,9 +419,13 @@ fun TrackpadScreen(
                 enabled = enabled,
                 modifier = Modifier
                     .weight(1f)
-                    .height(60.dp),
+                    .height(if (embedded) 44.dp else 60.dp),
             ) {
-                Text("左键", fontSize = 17.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    text = "左键",
+                    fontSize = if (embedded) 15.sp else 17.sp,
+                    fontWeight = FontWeight.Medium,
+                )
             }
             OutlinedButton(
                 onClick = {
@@ -337,19 +436,89 @@ fun TrackpadScreen(
                 enabled = enabled,
                 modifier = Modifier
                     .weight(1f)
-                    .height(60.dp),
+                    .height(if (embedded) 44.dp else 60.dp),
             ) {
-                Text("右键", fontSize = 17.sp)
+                Text(
+                    text = "右键",
+                    fontSize = if (embedded) 15.sp else 17.sp,
+                )
             }
         }
 
-        Text(
-            text = "手势：长按 0.45 秒后移动 = 拖拽；两指滑动 = 滚动（WS 下松手带惯性）；" +
-                "两指捏合 = 缩放（张开放大）；双指轻点 = 右键；三指 / 四指轻扫按上方设置触发（默认三指切换桌面，四指关闭）。" +
-                "WebSocket 断开时自动回退 HTTP（仅移动 / 滚动 / 点击 / 三、四指快捷键），拖拽、缩放、惯性、打开 App 禁用。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (!embedded) {
+            Text(
+                text = "手势：长按 0.45 秒后移动 = 拖拽；两指滑动 = 滚动（WS 下松手带惯性）；" +
+                    "两指捏合 = 缩放（张开放大）；双指轻点 = 右键；三指 / 四指轻扫按上方设置触发（默认三指切换桌面，四指关闭）。" +
+                    "WebSocket 断开时自动回退 HTTP（仅移动 / 滚动 / 点击 / 三、四指快捷键），拖拽、缩放、惯性、打开 App 禁用。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** 嵌入卡片右上角「全屏」入口的小图标：四个圆角括号（自绘，避免引入额外图标依赖）。 */
+@Composable
+private fun ExpandGlyph(modifier: Modifier = Modifier, color: androidx.compose.ui.graphics.Color) {
+    Canvas(modifier) {
+        val s = size.minDimension
+        val stroke = (s * 0.11f).coerceAtLeast(1.2.dp.toPx())
+        val inset = s * 0.17f
+        val len = s * 0.28f
+        val cap = androidx.compose.ui.graphics.StrokeCap.Round
+        // 左上
+        drawLine(color, Offset(inset, inset + len), Offset(inset, inset), stroke, cap = cap)
+        drawLine(color, Offset(inset, inset), Offset(inset + len, inset), stroke, cap = cap)
+        // 右上
+        drawLine(color, Offset(s - inset - len, inset), Offset(s - inset, inset), stroke, cap = cap)
+        drawLine(color, Offset(s - inset, inset), Offset(s - inset, inset + len), stroke, cap = cap)
+        // 左下
+        drawLine(color, Offset(inset, s - inset - len), Offset(inset, s - inset), stroke, cap = cap)
+        drawLine(color, Offset(inset, s - inset), Offset(inset + len, s - inset), stroke, cap = cap)
+        // 右下
+        drawLine(color, Offset(s - inset - len, s - inset), Offset(s - inset, s - inset), stroke, cap = cap)
+        drawLine(color, Offset(s - inset, s - inset), Offset(s - inset, s - inset - len), stroke, cap = cap)
+    }
+}
+
+/** 嵌入模式下的 WebSocket 状态一句话（比全屏页精简，不抢触控区高度）。 */
+private fun compactSocketStatusText(state: InputSocketState, httpPort: Int, enabled: Boolean): String {
+    if (!enabled) return "未连接 Mac · WebSocket 不可用"
+    return when (state) {
+        InputSocketState.Idle -> "WebSocket 尚未连接（端口 ${InputSocketProtocol.socketPort(httpPort)}）"
+        InputSocketState.Connecting -> "WebSocket 连接中…（端口 ${InputSocketProtocol.socketPort(httpPort)}）"
+        is InputSocketState.Connected -> "WebSocket 已连接（端口 ${state.socketPort}）"
+        is InputSocketState.Disconnected -> {
+            val reason = state.reason?.let { "：$it" }.orEmpty()
+            "WebSocket 未连接$reason · HTTP 回退（拖拽 / 缩放不可用）"
+        }
+        InputSocketState.Closed -> "WebSocket 已关闭 · HTTP 回退（拖拽 / 缩放不可用）"
+    }
+}
+
+/** 触控区中央的手势提示：嵌入卡片用精简版，全屏沿用原来的详细说明。 */
+private fun padHintText(
+    embedded: Boolean,
+    enabled: Boolean,
+    wsReady: Boolean,
+    settings: AppSettingsState,
+): String {
+    if (!enabled) return "先配对并连接 Mac，再使用触控板"
+    if (embedded) {
+        return if (wsReady) {
+            "单指移动 · 轻点单击 · 双指轻点右键\n两指滚动 / 捏合缩放 · 按住 0.45 秒拖动 = 拖拽\n" +
+                "三指轻扫：${settings.threeFingerAction.label} · 四指轻扫：${settings.fourFingerAction.label}"
+        } else {
+            "单指移动 / 单击 · 双指滚动 · 双指轻点右键\n" +
+                "三指轻扫：${settings.threeFingerAction.label} · 四指轻扫：${settings.fourFingerAction.label}"
+        }
+    }
+    return if (wsReady) {
+        "单指移动指针，轻点单击\n按住 0.45 秒后拖动 = 拖拽\n两指滑动滚动，捏合缩放\n两指轻点 = 右键\n" +
+            "三指轻扫：${settings.threeFingerAction.label}\n四指轻扫：${settings.fourFingerAction.label}"
+    } else {
+        "单指移动 / 单击、双指滚动、双指轻点右键\n当前走 HTTP 回退（延迟略高）\n" +
+            "三指轻扫：${settings.threeFingerAction.label}\n四指轻扫：${settings.fourFingerAction.label}"
     }
 }
 
@@ -399,6 +568,29 @@ private fun TrackpadScreenPreview() {
                 host = "192.168.1.20",
                 port = 8787,
                 token = "preview-token",
+            )
+        }
+    }
+}
+
+@Preview(name = "Trackpad embedded", widthDp = 360, heightDp = 380, showBackground = true)
+@Composable
+private fun TrackpadScreenEmbeddedPreview() {
+    MaterialTheme {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+        ) {
+            TrackpadScreen(
+                api = remember { BackseatApi() },
+                host = "192.168.1.20",
+                port = 8787,
+                token = "preview-token",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(364.dp),
+                embedded = true,
+                onExpand = {},
             )
         }
     }

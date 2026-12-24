@@ -4,7 +4,8 @@
 # 做什么：覆盖安装（adb install -r，保留应用数据）→ 冷启动 MainActivity →
 #         确认前台 Activity 是 dev.backseat.android/.MainActivity →
 #         用 uiautomator dump 检查关键文本（主界面 5 个 tab + 按住说话/连接状态，或配对页的「连接 Mac」）→
-#         可选（--walk-tabs）依次点击 5 个 tab 并检查各自的关键文本，最后回到「语音」。
+#         可选（--walk-tabs）宽屏/旧布局依次点击 5 个 tab；手机紧凑新单页则依次进入 header 子页（审批/收件箱/
+#         Mac 输入框/设置/全屏触控板）并返回。最后回到「语音」。
 # 不做什么：不 adb uninstall、不 pm clear、不 run-as、不删除任何 SharedPreferences/收件箱/短语/token。
 #         唯二写入：安装 APK（-r 覆盖安装）和 /data/local/tmp/backseat-smoke-ui.xml 临时 UI dump（退出时删除）。
 #
@@ -56,8 +57,10 @@ Backseat Android adb 冒烟脚本（不改应用数据）
   --serial SERIAL   指定 adb 设备；缺省用 ANDROID_SERIAL，或唯一在线的 state=device 设备。
   --skip-install    跳过安装，验证设备上当前已安装的版本。
   --skip-launch     跳过冷启动，检查当前已在前台的 Backseat（此时任意 tab 均可，只校验 tab 结构）。
-  --walk-tabs       在主界面用 adb shell input tap 依次点击 语音 → 触控板 → 审批 → 收件箱 → 设置 → 语音，
-                    每一步检查该页关键文本。配对页没有 tab，会跳过此步。
+  --walk-tabs       宽屏/旧布局：依次点击 语音 → 触控板 → 审批 → 收件箱 → 设置 → 语音；
+                    手机紧凑新单页：依次点 header「审批」/「收件箱」/「Mac 输入框」/「设置」/
+                    触控板「全屏」，每一步检查关键文本再按返回键回首页。
+                    配对页没有可遍历入口，会跳过此步。
                     （小米/HyperOS 需要打开开发者选项里的「USB 调试（安全设置）」，否则 input 被拦截。）
   --timeout SEC     等待前台 / 界面出现 / 每次 tab 切换的超时秒数（默认 15）。
   -h, --help        显示本帮助。
@@ -414,6 +417,12 @@ has_all_tabs() {
     return 0
 }
 
+compact_home_ready() {
+    # 手机新单页（<720dp）：没有 5 个 tab，但有内嵌触控板「全屏」、常用键「所有按键」和 header「语音模式」。
+    ui_has_text "全屏" && ui_has_text "所有按键" && ui_has_text "语音模式" && return 0
+    return 1
+}
+
 talk_anchor_present() {
     ui_has_text "按住说话" && return 0
     ui_has_text "需要麦克风权限，点这里授权" && return 0
@@ -594,6 +603,11 @@ walk_tabs() {
     step "只读遍历 tab（仅 input tap 切换界面，不写入数据）"
     local failures=0
 
+    if compact_home_ready; then
+        walk_compact_home
+        return $?
+    fi
+
     walk_one_tab "语音" 'text="(按住说话|需要麦克风权限，点这里授权|松开结束|松开取消)"' || failures=$((failures + 1))
     walk_one_tab "触控板" 'text="(左键|单指移动)' || failures=$((failures + 1))
     walk_one_tab "审批" 'text="(离开电脑模式|待审批)' || failures=$((failures + 1))
@@ -603,6 +617,45 @@ walk_tabs() {
 
     if [[ "$failures" -ne 0 ]]; then
         err "tab 遍历有 $failures 个步骤失败。"
+        return 1
+    fi
+    return 0
+}
+
+walk_compact_page() {
+    local label="$1" pattern="$2"
+    if ! refresh_ui; then
+        err "uiautomator dump 失败，无法点击「${label}」"
+        return 1
+    fi
+    tap_tab "$label" || return 1
+    if ! wait_for_pattern "$pattern"; then
+        err "点击「${label}」后 ${UI_TIMEOUT}s 内未看到预期内容（pattern: ${pattern}）"
+        print_visible_texts
+        return 1
+    fi
+    ok "点击「${label}」→ 看到该页关键文本"
+    # 子页左上角返回圆钮由 BackHandler 处理；用系统返回键回首页。
+    adb_cmd shell input keyevent KEYCODE_BACK >/dev/null 2>&1 || true
+    if ! wait_for_pattern 'text="(所有按键|按住说话|语音模式)"'; then
+        err "从「${label}」返回后未回到手机单页"
+        print_visible_texts
+        return 1
+    fi
+    ok "「${label}」返回 → 回到手机单页"
+    return 0
+}
+
+walk_compact_home() {
+    step "只读遍历手机单页入口（header 子页 / 全屏触控板，Android 子页用返回键回首页）"
+    local failures=0
+    walk_compact_page "审批" 'text="(离开电脑模式|待审批|暂无待审批)"' || failures=$((failures + 1))
+    walk_compact_page "收件箱" 'text="(灵感收件箱|添加文本|发送全部)"' || failures=$((failures + 1))
+    walk_compact_page "Mac 输入框" 'text="(写入编辑|刷新|清空)"' || failures=$((failures + 1))
+    walk_compact_page "设置" 'text="(外观|触控与反馈|目标 App|解除配对)"' || failures=$((failures + 1))
+    walk_compact_page "全屏" 'text="(当前设置|手势：|WebSocket 已连接)' || failures=$((failures + 1))
+    if [[ "$failures" -ne 0 ]]; then
+        err "手机单页入口遍历有 $failures 个步骤失败。"
         return 1
     fi
     return 0

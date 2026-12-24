@@ -16,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -91,7 +92,12 @@ import dev.backseat.android.feature.talk.rememberTalkGestureState
 import dev.backseat.android.feature.talk.talkGesture
 import dev.backseat.android.feature.trackpad.TrackpadScreen
 import dev.backseat.android.feature.voicemode.VoiceModeScreen
+import dev.backseat.android.feature.home.CompactHomePage
+import dev.backseat.android.feature.home.CompactHomeScreen
+import dev.backseat.android.feature.home.CompactSubpage
 import dev.backseat.android.ui.responsive.BackseatAdaptiveLayout
+import dev.backseat.android.ui.responsive.BackseatBreakpoints
+import dev.backseat.android.ui.responsive.BackseatLayoutMode
 import dev.backseat.android.ui.theme.BackseatTheme
 import dev.backseat.android.ui.theme.SettingsAppearanceSection
 import dev.backseat.android.ui.theme.SettingsControlsSection
@@ -177,6 +183,15 @@ private fun tabPaneStateKey(tab: MainTab): String =
 /** 单栏 / 侧栏选到「语音」时右栏默认触控板；次级 tab 永远不是语音。 */
 private fun MainTab.asSecondaryTab(): MainTab =
     if (this == MainTab.TALK) MainTab.TRACKPAD else this
+
+/** 宽屏 tab → compact 普通模式页面：语音 = 单页 HOME，其余各自对应全屏子页（旋屏时同步）。 */
+private fun MainTab.toCompactHomePage(): CompactHomePage = when (this) {
+    MainTab.TALK -> CompactHomePage.HOME
+    MainTab.TRACKPAD -> CompactHomePage.TRACKPAD
+    MainTab.APPROVALS -> CompactHomePage.APPROVALS
+    MainTab.INBOX -> CompactHomePage.INBOX
+    MainTab.SETTINGS -> CompactHomePage.SETTINGS
+}
 
 @Composable
 private fun BackseatApp(
@@ -412,6 +427,9 @@ private fun MainScreen(
     var tab by rememberSaveable { mutableStateOf(initialTab) }
     // EXPANDED 时右栏当前次级 tab；与 tab 分开保存，默认值来自首次 tab（语音 → 触控板）。
     var rightTab by rememberSaveable { mutableStateOf(initialTab.asSecondaryTab()) }
+    // compact 普通模式的当前页（HOME = iOS 风格单页；其余为复用现有面板的全屏子页）。
+    // 与 tab 同步：旋屏到宽屏 / 旋回 compact 时停在同一页。
+    var compactPage by rememberSaveable { mutableStateOf(initialTab.toCompactHomePage()) }
     // 每个 tab 面板按固定 key 交给 SaveableStateHolder，切走再切回时恢复内部 rememberSaveable 状态。
     val paneStateHolder = rememberSaveableStateHolder()
     var showTargetPicker by rememberSaveable { mutableStateOf(false) }
@@ -436,6 +454,19 @@ private fun MainScreen(
         rightTab = next
     }
 
+    // compact 普通模式下切换页面：同步 tab（旋到宽屏停留在同一页）；返回 HOME 时 tab 回到语音。
+    fun openCompactPage(page: CompactHomePage) {
+        compactPage = page
+        when (page) {
+            CompactHomePage.HOME -> selectTab(MainTab.TALK)
+            CompactHomePage.SETTINGS -> selectTab(MainTab.SETTINGS)
+            CompactHomePage.APPROVALS -> selectTab(MainTab.APPROVALS)
+            CompactHomePage.INBOX -> selectTab(MainTab.INBOX)
+            CompactHomePage.TRACKPAD -> selectTab(MainTab.TRACKPAD)
+            CompactHomePage.MAC_INPUT -> Unit
+        }
+    }
+
     // 对齐 iOS：默认进入极致语音模式，进入/退出会记住上次选择。
     fun setVoiceMode(on: Boolean) {
         voiceMode = on
@@ -446,162 +477,267 @@ private fun MainScreen(
     LaunchedEffect(deepLink?.requestId) {
         val request = deepLink ?: return@LaunchedEffect
         tab = request.tab
+        // compact 普通模式没有审批 tab：深链直接打开审批子页（voiceMode 时仍留在语音页 + 审批 sheet）。
+        if (request.tab == MainTab.APPROVALS) {
+            compactPage = CompactHomePage.APPROVALS
+        }
         rightTab = request.tab.asSecondaryTab()
         onDeepLinkConsumed(request.requestId)
     }
 
     BackHandler(enabled = voiceMode) { setVoiceMode(false) }
+    // 麦克风测试页是临时页面：系统返回先关掉它（仍回到原来的宽屏 tab 或 compact 子页）。
+    BackHandler(enabled = showMicTest) { showMicTest = false }
 
-    // 对齐 iOS 的审批 bottom sheet：有 pending 时浮在语音页/任意 tab 上；正在审批页处理时不重复弹出。
-    val activeApproval = state.pending.firstOrNull()
-    if (activeApproval != null &&
-        activeApproval.id != dismissedApprovalId &&
-        (voiceMode || tab != MainTab.APPROVALS)
-    ) {
-        ApprovalBottomSheet(
-            approval = activeApproval,
-            pendingCount = state.pending.size,
-            connected = state.connected,
-            errorMessage = state.error,
-            onDecision = vm::decideApproval,
-            onDismiss = { dismissedApprovalId = activeApproval.id },
-        )
-    }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val compact = BackseatBreakpoints.modeFor(maxWidth) == BackseatLayoutMode.COMPACT
 
-    if (voiceMode) {
-        VoiceModeScreen(
-            connected = state.connected,
-            recording = state.recording,
-            frontApp = state.frontApp,
-            status = state.status,
-            lastText = state.lastText,
-            error = state.error,
-            hasMicPermission = hasMicPermission,
-            remote = state.remote,
-            onRequestPermission = requestMicPermission,
-            onStartTalk = vm::startTalk,
-            onStopTalk = vm::stopTalk,
-            onCancelTalk = vm::cancelTalk,
-            onExit = { setVoiceMode(false) },
-        )
-        return
-    }
+        // 宽屏 tab ↔ compact 页面同步：旋屏 / 折叠屏 / 分屏切换时保持「正在看的页」。
+        // MAC_INPUT 没有对应的宽屏 tab：切到宽屏时不用它覆盖 tab，旋回 compact 仍停在 Mac 输入框。
+        LaunchedEffect(compact, tab) {
+            if (compact && compactPage != CompactHomePage.MAC_INPUT) {
+                val mapped = tab.toCompactHomePage()
+                if (mapped != compactPage) compactPage = mapped
+            }
+        }
 
-    if (showTargetPicker) {
-        TargetPickerDialog(
-            api = vm.api,
-            host = state.host,
-            port = port,
-            token = state.token,
-            currentTarget = currentTarget,
-            onSelected = { bundle, _ ->
-                currentTarget = bundle
-                appSettings.setTargetAppBundle(bundle)
-                showTargetPicker = false
-            },
-            onDismiss = { showTargetPicker = false },
-        )
-    }
+        // 对齐 iOS 的审批 bottom sheet：有 pending 时浮在语音页 / 任意页面上；正在看审批页时不重复弹出。
+        // compact 普通模式的「审批页」是 compactPage == APPROVALS 的全屏子页；其它情况（含 voiceMode）自动浮层。
+        val approvalsPageShowing = when {
+            voiceMode -> false
+            compact -> compactPage == CompactHomePage.APPROVALS
+            else -> tab == MainTab.APPROVALS
+        }
+        val activeApproval = state.pending.firstOrNull()
+        if (activeApproval != null &&
+            activeApproval.id != dismissedApprovalId &&
+            !approvalsPageShowing
+        ) {
+            ApprovalBottomSheet(
+                approval = activeApproval,
+                pendingCount = state.pending.size,
+                connected = state.connected,
+                errorMessage = state.error,
+                onDecision = vm::decideApproval,
+                onDismiss = { dismissedApprovalId = activeApproval.id },
+            )
+        }
 
-    if (showMicTest) {
-        Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
-            topBar = {
-                TopAppBar(
-                    title = { Text("麦克风测试", fontWeight = FontWeight.Bold) },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-                    navigationIcon = {
-                        TextButton(onClick = { showMicTest = false }) { Text("返回") }
-                    },
-                )
-            },
-        ) { padding ->
-            MicTestScreen(
+        if (voiceMode) {
+            VoiceModeScreen(
+                connected = state.connected,
+                recording = state.recording,
+                frontApp = state.frontApp,
+                status = state.status,
+                lastText = state.lastText,
+                error = state.error,
+                hasMicPermission = hasMicPermission,
+                remote = state.remote,
+                onRequestPermission = requestMicPermission,
+                onStartTalk = vm::startTalk,
+                onStopTalk = vm::stopTalk,
+                onCancelTalk = vm::cancelTalk,
+                onExit = { setVoiceMode(false) },
+            )
+            return@BoxWithConstraints
+        }
+
+        if (showTargetPicker) {
+            TargetPickerDialog(
                 api = vm.api,
                 host = state.host,
                 port = port,
                 token = state.token,
-                hasPermission = hasMicPermission,
-                onRequestPermission = requestMicPermission,
-                modifier = Modifier.padding(padding).fillMaxSize(),
-            )
-        }
-        return
-    }
-
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = { Text("Backseat", fontWeight = FontWeight.Bold) },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-                actions = {
-                    TextButton(onClick = { setVoiceMode(true) }) { Text("语音模式") }
-                    TextButton(onClick = vm::disconnect) { Text("退出") }
-                },
-            )
-        },
-    ) { padding ->
-        // 单栏 / 右栏共用的 tab 内容 lambda，避免手机与平板各维护一份参数接线。
-        val tabContent: @Composable (MainTab) -> Unit = { selectedTab ->
-            MainTabContent(
-                tab = selectedTab,
-                state = state,
-                vm = vm,
-                port = port,
-                hasMicPermission = hasMicPermission,
-                requestMicPermission = requestMicPermission,
                 currentTarget = currentTarget,
-                onPickTarget = { showTargetPicker = true },
-                onShowMicTest = { showMicTest = true },
+                onSelected = { bundle, _ ->
+                    currentTarget = bundle
+                    appSettings.setTargetAppBundle(bundle)
+                    showTargetPicker = false
+                },
+                onDismiss = { showTargetPicker = false },
             )
         }
-        BackseatAdaptiveLayout(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = padding,
-            compactBottomBar = {
-                CompactTabBar(
-                    tab = tab,
-                    pending = state.pendingApprovals,
-                    onSelect = { next -> selectTab(next) },
+
+        if (showMicTest) {
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                containerColor = MaterialTheme.colorScheme.background,
+                topBar = {
+                    TopAppBar(
+                        title = { Text("麦克风测试", fontWeight = FontWeight.Bold) },
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                        navigationIcon = {
+                            TextButton(onClick = { showMicTest = false }) { Text("返回") }
+                        },
+                    )
+                },
+            ) { padding ->
+                MicTestScreen(
+                    api = vm.api,
+                    host = state.host,
+                    port = port,
+                    token = state.token,
+                    hasPermission = hasMicPermission,
+                    onRequestPermission = requestMicPermission,
+                    modifier = Modifier.padding(padding).fillMaxSize(),
                 )
-            },
-            sideTabBar = {
-                SideTabBar(
-                    tab = tab,
-                    pending = state.pendingApprovals,
-                    onSelect = { next -> selectTab(next) },
+            }
+            return@BoxWithConstraints
+        }
+
+        if (compact) {
+            // compact（< 720dp）退出极致语音模式后：iOS 风格单页 / 复用现有面板的全屏子页，不再有 5-tab 壳。
+            val backHome: () -> Unit = { openCompactPage(CompactHomePage.HOME) }
+            if (compactPage != CompactHomePage.HOME) {
+                BackHandler { backHome() }
+            }
+            when (compactPage) {
+                CompactHomePage.HOME -> CompactHomeScreen(
+                    state = state,
+                    vm = vm,
+                    hasMicPermission = hasMicPermission,
+                    requestMicPermission = requestMicPermission,
+                    currentTarget = currentTarget,
+                    onNavigate = ::openCompactPage,
+                    onOpenVoiceMode = { setVoiceMode(true) },
+                    modifier = Modifier.fillMaxSize(),
                 )
-            },
-            singlePane = {
-                SavedPane(paneStateHolder, tabPaneStateKey(tab)) {
-                    tabContent(tab)
-                }
-            },
-            talkPane = {
-                SavedPane(paneStateHolder, TALK_PANE_STATE_KEY) {
-                    TalkTab(
+                CompactHomePage.SETTINGS -> CompactSubpage(title = "设置", onBack = backHome) {
+                    SettingsTab(
                         state = state,
                         vm = vm,
-                        hasMicPermission = hasMicPermission,
-                        requestMicPermission = requestMicPermission,
+                        currentTarget = currentTarget,
+                        onPickTarget = { showTargetPicker = true },
+                        onShowMicTest = { showMicTest = true },
                     )
                 }
-            },
-            secondaryTabBar = {
-                SecondaryTabBar(
-                    selected = rightTab.asSecondaryTab(),
-                    pending = state.pendingApprovals,
-                    onSelect = { next -> selectSecondaryTab(next) },
+                CompactHomePage.APPROVALS -> CompactSubpage(title = "审批", onBack = backHome) {
+                    ApprovalsTab(state, vm)
+                }
+                CompactHomePage.INBOX -> CompactSubpage(title = "灵感收件箱", onBack = backHome) {
+                    InboxPanel(
+                        api = vm.api,
+                        host = state.host,
+                        port = port,
+                        token = state.token,
+                        connected = state.connected,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                CompactHomePage.MAC_INPUT -> CompactSubpage(title = "Mac 输入框", onBack = backHome) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        MacInputSyncPanel(
+                            api = vm.api,
+                            host = state.host,
+                            port = port,
+                            token = state.token,
+                            enabled = state.connected,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "「刷新」读取 Mac 当前输入框；「写入编辑」只替换输入框内容；「发送」会输入并回车；「清空」清空 Mac 输入框。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(24.dp))
+                    }
+                }
+                CompactHomePage.TRACKPAD -> CompactSubpage(title = "触控板", onBack = backHome) {
+                    TrackpadScreen(
+                        api = vm.api,
+                        host = state.host,
+                        port = port,
+                        token = state.token,
+                        modifier = Modifier.fillMaxSize(),
+                        showHeader = false,
+                    )
+                }
+            }
+            return@BoxWithConstraints
+        }
+
+        // 宽屏 / 平板布局（>= 720dp）保持原样：Scaffold + 左 tab 栏 / 双栏。
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                TopAppBar(
+                    title = { Text("Backseat", fontWeight = FontWeight.Bold) },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                    actions = {
+                        TextButton(onClick = { setVoiceMode(true) }) { Text("语音模式") }
+                        TextButton(onClick = vm::disconnect) { Text("退出") }
+                    },
                 )
             },
-            secondaryPane = {
-                val activeRightTab = rightTab.asSecondaryTab()
-                SavedPane(paneStateHolder, tabPaneStateKey(activeRightTab)) {
-                    tabContent(activeRightTab)
-                }
-            },
-        )
+        ) { padding ->
+            // 单栏 / 右栏共用的 tab 内容 lambda，避免手机与平板各维护一份参数接线。
+            val tabContent: @Composable (MainTab) -> Unit = { selectedTab ->
+                MainTabContent(
+                    tab = selectedTab,
+                    state = state,
+                    vm = vm,
+                    port = port,
+                    hasMicPermission = hasMicPermission,
+                    requestMicPermission = requestMicPermission,
+                    currentTarget = currentTarget,
+                    onPickTarget = { showTargetPicker = true },
+                    onShowMicTest = { showMicTest = true },
+                )
+            }
+            BackseatAdaptiveLayout(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = padding,
+                compactBottomBar = {
+                    CompactTabBar(
+                        tab = tab,
+                        pending = state.pendingApprovals,
+                        onSelect = { next -> selectTab(next) },
+                    )
+                },
+                sideTabBar = {
+                    SideTabBar(
+                        tab = tab,
+                        pending = state.pendingApprovals,
+                        onSelect = { next -> selectTab(next) },
+                    )
+                },
+                singlePane = {
+                    SavedPane(paneStateHolder, tabPaneStateKey(tab)) {
+                        tabContent(tab)
+                    }
+                },
+                talkPane = {
+                    SavedPane(paneStateHolder, TALK_PANE_STATE_KEY) {
+                        TalkTab(
+                            state = state,
+                            vm = vm,
+                            hasMicPermission = hasMicPermission,
+                            requestMicPermission = requestMicPermission,
+                        )
+                    }
+                },
+                secondaryTabBar = {
+                    SecondaryTabBar(
+                        selected = rightTab.asSecondaryTab(),
+                        pending = state.pendingApprovals,
+                        onSelect = { next -> selectSecondaryTab(next) },
+                    )
+                },
+                secondaryPane = {
+                    val activeRightTab = rightTab.asSecondaryTab()
+                    SavedPane(paneStateHolder, tabPaneStateKey(activeRightTab)) {
+                        tabContent(activeRightTab)
+                    }
+                },
+            )
+        }
     }
 }
 

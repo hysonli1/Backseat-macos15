@@ -16,7 +16,7 @@ cd apps/android
 ./gradlew :app:testDebugUnitTest     # JUnit 单元测试（JVM，不需要手机）
 ./gradlew :app:assembleDebug         # 构建 debug APK
 ./scripts/android-smoke.sh           # 安装（-r 覆盖，保留数据）→ 启动 → 检查前台与关键文本
-./scripts/android-smoke.sh --walk-tabs   # 额外依次点击 5 个 tab 并回到「语音」
+./scripts/android-smoke.sh --walk-tabs   # 宽屏走 5 个 tab；手机新单页走 header 子页 + 返回
 ```
 
 测试报告：
@@ -42,6 +42,8 @@ cd apps/android
 > 同日集成后的设置页顶部改为「外观 / 触控与反馈」（目标 App 移到下方）：`--walk-tabs` 对「设置」的期望已更新为 `外观|触控与反馈|目标 App|解除配对`，并在最新构建上复跑通过。
 
 > 默认进入极致语音模式（对齐 iOS）后，脚本会先点界面上的「退出语音模式」进入 5-tab 主界面做检查；全部完成后若仍在主界面，会点「语音模式」恢复。因此脚本现在会通过 UI 临时改变 `voice_mode`（上次模式）偏好，正常跑完会恢复；若中途失败可能停在普通模式，可在 App 里再点一次「语音模式」。
+
+> 手机 compact（<720dp）退出语音模式后已改为 **iOS 风格单页**（无 5 个底部 tab）：header「审批/收件箱/Mac 输入框/设置」都是子页入口，触控板「全屏」进入全屏触控板。`--walk-tabs` 会自动识别该单页，改为依次进入这 5 个子页、检查关键文本、按返回键回首页；宽屏（≥720dp）仍走原来的 5-tab 遍历。基础锚点（`语音/触控板/审批/收件箱/设置`、`按住说话`、`已连接 Mac`）在新单页上保留，所以基础冒烟兼容。
 
 ## 2. 单元测试（JVM）
 
@@ -111,7 +113,7 @@ Gradle 偶尔打印 `Detected multiple Kotlin daemon sessions` 之类的 warning
 | `--serial SERIAL` | 指定设备；缺省用 `ANDROID_SERIAL`，再缺省用唯一在线的 `device`。多台在线且未指定时报错退出 2。 |
 | `--skip-install` | 跳过 `adb install -r`，验证设备上已安装的版本（没安装则退出 3）。 |
 | `--skip-launch` | 跳过 force-stop/am start，检查**当前前台**的 Backseat；此时任意 tab 均可，只校验 5 个 tab 结构。 |
-| `--walk-tabs` | 在主界面依次点击 语音 → 触控板 → 审批 → 收件箱 → 设置 → 语音；每步重取 uiautomator dump，校验该页关键文本。配对页自动跳过并提示。 |
+| `--walk-tabs` | 宽屏/旧布局：依次点击 语音 → 触控板 → 审批 → 收件箱 → 设置 → 语音；手机 compact 单页：依次进入审批 / 收件箱 / Mac 输入框 / 设置 / 全屏触控板子页并返回。每步重取 uiautomator dump，校验该页关键文本；配对页自动跳过并提示。 |
 | `--timeout SEC` | 等待前台、首次界面、每次 tab 切换的超时秒数（默认 15，必须 ≥1 的整数）。 |
 | `-h`, `--help` | 打印帮助。 |
 
