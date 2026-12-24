@@ -65,7 +65,7 @@ enum class MultiFingerAction(val label: String) {
 /**
  * 一份完整的设置快照（不可变）。默认值见 [AppSettings] 的常量。
  *
- * @property themeMode 外观模式，默认跟随系统。
+ * @property themeMode 外观模式，默认深色（对齐 iOS Info.plist 的 UIUserInterfaceStyle=Dark）。
  * @property hapticEnabled 触觉反馈开关，默认开。
  * @property mouseSensitivity 鼠标灵敏度，0.5..2.5，默认 1.5（与当前触控板 `MOUSE_GAIN` 一致）。
  * @property scrollSensitivity 滚动灵敏度，0.5..3.0，默认 1.6（与当前触控板 `SCROLL_GAIN` 一致）。
@@ -254,8 +254,8 @@ class AppSettings(
         const val KEY_TARGET_APP_BUNDLE: String = "target_app_bundle"
         const val KEY_VOICE_MODE: String = "voice_mode"
 
-        /** 默认外观模式：跟随系统。 */
-        val DEFAULT_THEME_MODE: ThemeMode = ThemeMode.SYSTEM
+        /** 默认外观模式：深色（对齐 iOS 实际默认界面）。已保存用户偏好的设备不受影响。 */
+        val DEFAULT_THEME_MODE: ThemeMode = ThemeMode.DARK
 
         /** 默认开启触觉反馈。 */
         const val DEFAULT_HAPTIC_ENABLED: Boolean = true

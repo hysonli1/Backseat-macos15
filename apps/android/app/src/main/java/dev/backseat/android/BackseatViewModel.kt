@@ -31,6 +31,11 @@ data class AppUiState(
     val pendingApprovals: Int = 0,
     val pending: List<PendingApproval> = emptyList(),
     val remote: Boolean = false,
+    val workingProject: String? = null,
+    val workingSince: String? = null,
+    val lastKind: String = "",
+    val lastProject: String = "",
+    val lastBody: String = "",
     val connected: Boolean = false,
     val busy: Boolean = false,
     val recording: Boolean = false,
@@ -134,6 +139,17 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                         error = null,
                     )
                 }
+                val working = mac.sessions.firstOrNull { it.working }
+                val lastStatus = mac.events.lastOrNull { it.kind == "done" || it.kind == "idle" }
+                _ui.update {
+                    it.copy(
+                        workingProject = working?.project,
+                        workingSince = working?.since,
+                        lastKind = lastStatus?.kind.orEmpty(),
+                        lastProject = lastStatus?.project.orEmpty(),
+                        lastBody = lastStatus?.body.orEmpty(),
+                    )
+                }
                 BackseatNotifications.syncApprovals(getApplication(), mac.pending, host, port, token)
                 startPolling()
             } catch (e: Exception) {
@@ -175,6 +191,11 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                 frontApp = "",
                 pendingApprovals = 0,
                 pending = emptyList(),
+                workingProject = null,
+                workingSince = null,
+                lastKind = "",
+                lastProject = "",
+                lastBody = "",
             )
         }
     }
@@ -189,6 +210,8 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                 if (port != null) {
                     try {
                         val mac = api.state(s.host, port, s.token)
+                        val working = mac.sessions.firstOrNull { it.working }
+                        val lastStatus = mac.events.lastOrNull { it.kind == "done" || it.kind == "idle" }
                         _ui.update {
                             it.copy(
                                 connected = true,
@@ -196,6 +219,11 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                                 pendingApprovals = mac.pending.size,
                                 pending = mac.pending,
                                 remote = mac.remote,
+                                workingProject = working?.project,
+                                workingSince = working?.since,
+                                lastKind = lastStatus?.kind.orEmpty(),
+                                lastProject = lastStatus?.project.orEmpty(),
+                                lastBody = lastStatus?.body.orEmpty(),
                             )
                         }
                         BackseatNotifications.syncApprovals(getApplication(), mac.pending, s.host, port, s.token)

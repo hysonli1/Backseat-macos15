@@ -534,7 +534,8 @@ find_tab_node() {
     if [[ "$label" == "审批" ]]; then
         awk 'index($0, "text=\"审批\"") || index($0, "text=\"审批(") || index($0, "text=\"审批（") { print; exit }' "$TMP_DIR/nodes.txt"
     else
-        awk -v needle="text=\"$label\"" 'index($0, needle) { print; exit }' "$TMP_DIR/nodes.txt"
+        awk -v t="text=\"$label\"" -v d="content-desc=\"$label\"" \
+            'index($0, t) || index($0, d) { print; exit }' "$TMP_DIR/nodes.txt"
     fi
 }
 
@@ -630,9 +631,14 @@ walk_compact_page() {
     fi
     tap_tab "$label" || return 1
     if ! wait_for_pattern "$pattern"; then
-        err "点击「${label}」后 ${UI_TIMEOUT}s 内未看到预期内容（pattern: ${pattern}）"
-        print_visible_texts
-        return 1
+        # 少数设备首次注入的 tap 会丢；重新 dump 后再点一次（若已进入子页则 tap 失败被忽略）。
+        refresh_ui || true
+        tap_tab "$label" || true
+        wait_for_pattern "$pattern" || {
+            err "点击「${label}」后 ${UI_TIMEOUT}s 内未看到预期内容（pattern: ${pattern}）"
+            print_visible_texts
+            return 1
+        }
     fi
     ok "点击「${label}」→ 看到该页关键文本"
     # 子页左上角返回圆钮由 BackHandler 处理；用系统返回键回首页。

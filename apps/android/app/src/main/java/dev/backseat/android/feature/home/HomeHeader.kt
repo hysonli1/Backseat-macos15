@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -66,7 +67,9 @@ internal fun HomeHeader(
         ) {
             ConnectionCapsule(state = state, modifier = Modifier.weight(1f))
             RemoteToggle(state = state, onSetRemote = onSetRemote)
-            VoiceModePill(onClick = onOpenVoiceMode)
+            // 对齐 iOS header：语音模式与设置是圆形图标按钮。
+            VoiceModeIconButton(onClick = onOpenVoiceMode)
+            SettingsIconButton(onClick = onOpenSettings)
         }
         Row(
             modifier = Modifier
@@ -78,7 +81,6 @@ internal fun HomeHeader(
             HomeActionChip(text = "审批", badge = approvalCount, onClick = onOpenApprovals)
             HomeActionChip(text = "收件箱", badge = inboxCount, onClick = onOpenInbox)
             HomeActionChip(text = "Mac 输入框", badge = 0, onClick = onOpenMacInput)
-            HomeActionChip(text = "设置", badge = 0, onClick = onOpenSettings)
         }
     }
 }
@@ -162,30 +164,48 @@ private fun RemoteToggle(state: AppUiState, onSetRemote: (Boolean) -> Unit) {
     }
 }
 
-/** 极致语音模式入口（对齐 iOS header 的 waveform 按钮；这里带「语音模式」文字，手机上更好认）。 */
+/** 极致语音模式圆形图标按钮（对齐 iOS header 的 waveform 按钮）。 */
 @Composable
-private fun VoiceModePill(onClick: () -> Unit) {
+private fun VoiceModeIconButton(onClick: () -> Unit) {
     val colors = MaterialTheme.backseatColors
     Surface(
         onClick = onClick,
         shape = CircleShape,
         color = colors.card,
+        contentColor = colors.text,
         border = BorderStroke(1.dp, colors.line),
-        modifier = Modifier.height(40.dp),
+        modifier = Modifier
+            .size(40.dp)
+            .semantics {
+                contentDescription = "语音模式"
+                role = Role.Button
+            },
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            WaveformGlyph(Modifier.size(15.dp), colors.accent)
-            Text(
-                text = "语音模式",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.text,
-                maxLines = 1,
-            )
+        Box(contentAlignment = Alignment.Center) {
+            WaveformGlyph(Modifier.size(18.dp), colors.text)
+        }
+    }
+}
+
+/** 设置圆形图标按钮（对齐 iOS header 的 sliders 按钮）。 */
+@Composable
+private fun SettingsIconButton(onClick: () -> Unit) {
+    val colors = MaterialTheme.backseatColors
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = colors.card,
+        contentColor = colors.text,
+        border = BorderStroke(1.dp, colors.line),
+        modifier = Modifier
+            .size(40.dp)
+            .semantics {
+                contentDescription = "设置"
+                role = Role.Button
+            },
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            SlidersGlyph(Modifier.size(18.dp), colors.text, colors.card)
         }
     }
 }

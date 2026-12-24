@@ -106,6 +106,14 @@
   - iOS 主页内嵌触控板无左右键与「最近操作」行；Android 为兼顾旧功能保留。
 - **未动**：Android 平板系统设置/桌面布局（仅 APK 测试，旋转测试已恢复原 `user_rotation=1`、`accelerometer_rotation=1`）；iOS 源码仓库未改；预览副本与下载文件留在 Downloads。
 
+### 第九波按真实 iOS UI 调 Android 手机
+
+- **Claude 状态卡**：`AppUiState` 新增 `workingProject / workingSince / lastKind / lastProject / lastBody`；`BackseatViewModel` 在两个 `/api/state` 成功分支里解析 `sessions`（working 项目/since）与 `events` 最后一条 done/idle；`HomeStatusCard` 改为 iOS `StatusCard` 语义：未连接「正在连接 Mac」、working「工作中」、done「完成」、idle「等你回复」、否则「空闲」+ 项目名 + 最新 body（有当前固定目标 App 时保留「输入到」）。为了兼容旧冒烟脚本，卡片右上角仍保留小字「已连接 Mac / 连接断开」。真机标题显示「空闲」。
+- **Header 对齐 iOS**：手机单页 header 第一行改为连接胶囊 + 离开电脑/遥控中 + **两个圆形图标按钮**（波形=语音模式、滑杆=设置），带 `contentDescription`；第二行只剩 Android 额外的 审批 / 收件箱 / Mac 输入框 胶囊。`android-smoke.sh` 的 `find_tab_node` 同步支持 `content-desc`，并为 compact 子页入口增加首次 tap 丢失后的重试；`--skip-launch --walk-tabs` 真机通过。
+- **默认外观改深色**：`AppSettings.DEFAULT_THEME_MODE` 从 `SYSTEM` 改为 `DARK`（对齐 iOS Info.plist 强制 Dark），已有用户保存的偏好不受影响；当前手机已通过设置切到 DARK，真机查看深色单页与 iOS 主屏一致度明显提高（仍是 Android 多出的审批/收件箱/Mac 输入框入口）。
+- 验证：`./gradlew :app:testDebugUnitTest` 通过（8 类 70 用例）；真机 smoke 通过；手机截图 `/private/tmp/phone-home-dark.png`。
+- 仍待对齐：iOS VoiceMode 有「电脑输入框」预览、常用键行、底部清空/发送；Android 更极简；iOS header 没有第二行额外入口；iOS 内嵌触控板无左右键/最近操作行（Android 保留）；iOS 设置是纯黑 grouped Form（Android 为圆角卡片）。
+
 ### 尚未开始 / 下一步
 
 - 真机待验收：第四波平板双栏/旋转、极致语音模式入口与手势、三/四指触控、灵敏度/触觉实际效果、通知点击深链、应用图标；以及前几波待验收项（拖拽/缩放/惯性、逐键、输入框写回、短语发送、离线语音、麦克风测试录音、目标 App 切换、后台/息屏说话、通知内联动作、磁贴）。

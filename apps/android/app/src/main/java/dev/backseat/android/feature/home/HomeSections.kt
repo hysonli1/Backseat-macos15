@@ -51,8 +51,34 @@ internal fun HomeStatusCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.backseatColors
-    val pendingCount = maxOf(state.pendingApprovals, state.pending.size)
-    val dotBase = if (state.connected) colors.ok else colors.dangerText
+    val connected = state.connected
+    val working = state.workingProject
+    val lastKind = state.lastKind
+    // 对齐 iOS StatusCard：连接时显示 Claude 空闲 / 工作中 / 完成 / 等你回复；未连接时显示正在连接。
+    val title = when {
+        !connected -> "正在连接 Mac"
+        working != null -> "工作中"
+        lastKind == "done" -> "完成"
+        lastKind == "idle" -> "等你回复"
+        else -> "空闲"
+    }
+    val project = when {
+        working != null -> working
+        lastKind.isNotEmpty() -> state.lastProject
+        else -> ""
+    }
+    val subtitle = if (!connected) {
+        "确认 Mac 上 backseat 在运行，且手机和 Mac 在同一网络"
+    } else {
+        state.lastBody.replace('\n', ' ').trim()
+    }
+    val dotBase = when {
+        !connected -> colors.dangerText
+        working != null -> colors.accent
+        lastKind == "done" -> colors.okText
+        lastKind == "idle" -> colors.warn
+        else -> colors.text3
+    }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
@@ -82,28 +108,36 @@ internal fun HomeStatusCard(
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = if (state.connected) "已连接 Mac" else "连接断开",
+                    text = title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                 )
-                Spacer(Modifier.weight(1f))
-                if (state.host.isNotBlank()) {
+                if (project.isNotBlank()) {
+                    Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "${state.host}:${state.port}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.text3,
+                        text = project,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.text2,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 8.dp),
+                        modifier = Modifier.weight(1f),
                     )
+                } else {
+                    Spacer(Modifier.weight(1f))
                 }
+                Text(
+                    text = if (connected) "已连接 Mac" else "连接断开",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.text3,
+                    maxLines = 1,
+                )
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Mac 前台：${state.frontApp.ifBlank { "（暂无）" }}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.textSoft,
+                text = subtitle.ifBlank { " " },
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.text2,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -114,26 +148,6 @@ internal fun HomeStatusCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.text3,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (pendingCount > 0) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "有 $pendingCount 个 Claude Code 审批等待处理",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.warnText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (state.status.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = state.status,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

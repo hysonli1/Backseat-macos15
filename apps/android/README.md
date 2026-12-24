@@ -54,6 +54,7 @@ adb shell getprop ro.build.version.release
 - 文字输入：`/api/prompt`
 - mDNS 发现（`_backseat._tcp`）与手动地址/配对码并存
 - 手机 compact（<720dp）退出语音模式后是 **iOS 风格单页**：header（连接胶囊/离开电脑/语音模式 + 审批/收件箱/Mac 输入框/设置）→ 状态卡 → 内嵌可交互触控板 → 快捷短语 → 常用键行 → 底部紧凑说话条；子页复用设置/审批/收件箱/Mac 输入框/全屏触控板
+- 手机单页对齐真实 iOS：header 用圆形图标按钮（波形=语音模式、滑杆=设置），状态卡显示 Claude 状态（空闲 / 工作中 / 完成 / 等你回复 + 项目 + 最新内容）；默认外观改为深色（已有保存偏好不受影响）
 - 宽屏：720–999dp 左侧 tab 栏；≥1000dp 真正双栏（左语音、右触控板/审批/收件箱/设置）
 - 触控板：单指移动、单击/双击/三击、两指滚动、两指轻点右键、左/右键按钮；v2 已加 WebSocket 低延迟、长按 0.45s 拖拽、双指捏合缩放、fling 惯性
 - 目标 App 选择器（`/api/apps`、`/api/target`）
@@ -73,6 +74,7 @@ adb shell getprop ro.build.version.release
 - 审批通知深链：点击通知打开审批 tab（EXTRA_OPEN_TAB / EXTRA_APPROVAL_ID，onCreate/onNewIntent）
 - 自适应应用图标：珊瑚橙底 + 白色麦克风
 - 手机单页内嵌触控板（`TrackpadScreen` 新增 `embedded/onExpand/showHeader` 可选参数）、全屏触控板子页、所有按键底部弹层、快捷短语编辑对话框
+- 手机烟雾测试 `--walk-tabs` 适配单页子页，并支持图标 content-desc 与首次 tap 重试
 
 2026-12-24 已在 Xiaomi 23078RKD5C（Android 16）真机验证：token 与 4 位配对码连接、mDNS 发现、按住说话由 Mac 微信输入法成功插入文字、上滑取消、WebSocket 触控板移动、审批拒绝真实 hook、浅/深色主题切换、说话期间前台服务通知、审批高优先级通知、快速点按无崩溃、极致语音模式（发送/取消/返回）、手机横屏 MEDIUM 侧栏与模拟宽屏双栏、手机 iOS 风格单页（内嵌触控板/子页/所有按键/短语/上滑取消/审批弹层/深链/旋转/深浅色）等已通过；其余见任务拆解。
 
