@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.backseat.android.audio.VoiceSession
 import dev.backseat.android.data.BackseatApi
+import dev.backseat.android.data.PendingApproval
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +27,7 @@ data class AppUiState(
     val token: String = "",
     val frontApp: String = "",
     val pendingApprovals: Int = 0,
+    val pending: List<PendingApproval> = emptyList(),
     val remote: Boolean = false,
     val connected: Boolean = false,
     val busy: Boolean = false,
@@ -37,7 +39,7 @@ data class AppUiState(
 
 class BackseatViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("backseat", Application.MODE_PRIVATE)
-    private val api = BackseatApi()
+    val api = BackseatApi()
 
     private val _ui = MutableStateFlow(loadInitialState())
     val ui: StateFlow<AppUiState> = _ui.asStateFlow()
@@ -120,6 +122,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                         busy = false,
                         frontApp = mac.frontApp,
                         pendingApprovals = mac.pending.size,
+                        pending = mac.pending,
                         remote = mac.remote,
                         status = "已连接",
                         error = null,
@@ -162,6 +165,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                 lastText = null,
                 frontApp = "",
                 pendingApprovals = 0,
+                pending = emptyList(),
             )
         }
     }
@@ -181,6 +185,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                                 connected = true,
                                 frontApp = mac.frontApp,
                                 pendingApprovals = mac.pending.size,
+                                pending = mac.pending,
                                 remote = mac.remote,
                             )
                         }
@@ -318,6 +323,51 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                 _ui.update { it.copy(error = null, status = "已把文字输入 Mac") }
             } catch (e: Exception) {
                 _ui.update { it.copy(error = e.message ?: "输入失败") }
+            }
+        }
+    }
+
+    fun decideApproval(approval: PendingApproval, decision: String) {
+        val s = _ui.value
+        val port = s.port.toIntOrNull() ?: return
+        if (s.token.isBlank()) return
+        viewModelScope.launch {
+            try {
+                api.approval(s.host, port, s.token, approval.id, decision)
+                _ui.update {
+                    it.copy(
+                        pending = it.pending.filterNot { item -> item.id == approval.id },
+                        pendingApprovals = maxOf(0, it.pendingApprovals - 1),
+                        error = null,
+                        status = when (decision) {
+                            "allow" -> "已允许：${approval.title}"
+                            "deny" -> "已拒绝：${approval.title}"
+                            else -> "已交回电脑：${approval.title}"
+                        },
+                    )
+                }
+            } catch (e: Exception) {
+                _ui.update { it.copy(error = e.message ?: "审批失败") }
+            }
+        }
+    }
+
+    fun setRemote(on: Boolean) {
+        val s = _ui.value
+        val port = s.port.toIntOrNull() ?: return
+        if (s.token.isBlank()) return
+        viewModelScope.launch {
+            try {
+                api.setMode(s.host, port, s.token, on)
+                _ui.update {
+                    it.copy(
+                        remote = on,
+                        status = if (on) "已进入离开电脑模式" else "已回到电脑审批",
+                        error = null,
+                    )
+                }
+            } catch (e: Exception) {
+                _ui.update { it.copy(error = e.message ?: "切换模式失败") }
             }
         }
     }

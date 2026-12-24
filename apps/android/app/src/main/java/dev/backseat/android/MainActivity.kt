@@ -16,16 +16,19 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -39,9 +42,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -51,6 +56,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -68,6 +74,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.backseat.android.data.DiscoveredMac
+import dev.backseat.android.data.DiscoveryEvent
+import dev.backseat.android.data.MacDiscovery
+import dev.backseat.android.feature.approvals.ApprovalsSection
+import dev.backseat.android.feature.target.TargetPickerDialog
+import dev.backseat.android.feature.trackpad.TrackpadScreen
+import kotlinx.coroutines.flow.collect
 
 class MainActivity : ComponentActivity() {
     private val viewModel: BackseatViewModel by viewModels()
@@ -81,6 +94,13 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+}
+
+private enum class MainTab(val label: String) {
+    TALK("语音"),
+    TRACKPAD("触控板"),
+    APPROVALS("审批"),
+    SETTINGS("设置"),
 }
 
 @Composable
@@ -115,6 +135,38 @@ private fun BackseatApp(vm: BackseatViewModel) {
 
 @Composable
 private fun PairScreen(state: AppUiState, vm: BackseatViewModel) {
+    val context = LocalContext.current
+    val discovery = remember(context) { MacDiscovery(context) }
+    var discovered by remember { mutableStateOf<List<DiscoveredMac>>(emptyList()) }
+    var scanning by remember { mutableStateOf(false) }
+    var scanMessage by remember { mutableStateOf<String?>(null) }
+    var scanGeneration by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(scanGeneration) {
+        if (scanGeneration == 0) return@LaunchedEffect
+        scanning = true
+        discovered = emptyList()
+        scanMessage = null
+        try {
+            discovery.discoveryEvents(timeoutMs = 8_000).collect { event ->
+                when (event) {
+                    is DiscoveryEvent.Found -> {
+                        discovered = (discovered + event.mac).distinctBy { it.host to it.port }
+                    }
+                    is DiscoveryEvent.Failed -> scanMessage = event.message
+                    DiscoveryEvent.Completed -> Unit
+                }
+            }
+            if (scanMessage == null && discovered.isEmpty()) {
+                scanMessage = "没有找到同一 Wi-Fi 的 Mac；也可以手动填地址"
+            }
+        } catch (e: Exception) {
+            scanMessage = e.message ?: "搜索失败"
+        } finally {
+            scanning = false
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -137,7 +189,59 @@ private fun PairScreen(state: AppUiState, vm: BackseatViewModel) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(16.dp))
+
+            if (discovery.isSupported) {
+                OutlinedButton(
+                    onClick = { scanGeneration++ },
+                    enabled = !scanning,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    if (scanning) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("正在搜索…")
+                    } else {
+                        Text("搜索同一 Wi-Fi 的 Mac")
+                    }
+                }
+            }
+            scanMessage?.let { message ->
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (discovered.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                discovered.forEach { mac ->
+                    OutlinedButton(
+                        onClick = {
+                            vm.updateHost(mac.host)
+                            vm.updatePort(mac.port.toString())
+                            scanMessage = "已选择 ${mac.name}"
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Text(mac.name)
+                            Text(
+                                "${mac.host}:${mac.port}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
+            }
+            Spacer(Modifier.height(16.dp))
 
             OutlinedTextField(
                 value = state.host,
@@ -222,6 +326,26 @@ private fun MainScreen(state: AppUiState, vm: BackseatViewModel) {
         if (!hasMicPermission) permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
+    var tab by rememberSaveable { mutableStateOf(MainTab.TALK) }
+    var showTargetPicker by remember { mutableStateOf(false) }
+    var currentTarget by remember { mutableStateOf("") }
+    val port = state.port.toIntOrNull() ?: 8787
+
+    if (showTargetPicker) {
+        TargetPickerDialog(
+            api = vm.api,
+            host = state.host,
+            port = port,
+            token = state.token,
+            currentTarget = currentTarget,
+            onSelected = { bundle, _ ->
+                currentTarget = bundle
+                showTargetPicker = false
+            },
+            onDismiss = { showTargetPicker = false },
+        )
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -234,129 +358,407 @@ private fun MainScreen(state: AppUiState, vm: BackseatViewModel) {
             )
         },
     ) { padding ->
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .padding(padding)
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .imePadding()
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .fillMaxSize(),
         ) {
-            Column(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
-                ConnectionCard(state)
-                Spacer(Modifier.height(16.dp))
+            val wide = maxWidth >= 720.dp
+            if (wide) {
+                Row(Modifier.fillMaxSize()) {
+                    SideTabBar(tab, state.pendingApprovals) { tab = it }
+                    Box(Modifier.weight(1f).fillMaxHeight()) {
+                        MainTabContent(
+                            tab = tab,
+                            state = state,
+                            vm = vm,
+                            port = port,
+                            hasMicPermission = hasMicPermission,
+                            requestMicPermission = {
+                                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            },
+                            currentTarget = currentTarget,
+                            onPickTarget = { showTargetPicker = true },
+                        )
+                    }
+                }
+            } else {
+                Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        MainTabContent(
+                            tab = tab,
+                            state = state,
+                            vm = vm,
+                            port = port,
+                            hasMicPermission = hasMicPermission,
+                            requestMicPermission = {
+                                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            },
+                            currentTarget = currentTarget,
+                            onPickTarget = { showTargetPicker = true },
+                        )
+                    }
+                    CompactTabBar(tab, state.pendingApprovals) { tab = it }
+                }
+            }
+        }
+    }
+}
 
-                val talkModifier = if (hasMicPermission) {
-                    Modifier.pointerInput(Unit) {
-                        awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
-                            vm.startTalk()
-                            try {
-                                waitForUpOrCancellation()
-                            } finally {
-                                vm.stopTalk()
-                            }
+@Composable
+private fun MainTabContent(
+    tab: MainTab,
+    state: AppUiState,
+    vm: BackseatViewModel,
+    port: Int,
+    hasMicPermission: Boolean,
+    requestMicPermission: () -> Unit,
+    currentTarget: String,
+    onPickTarget: () -> Unit,
+) {
+    when (tab) {
+        MainTab.TALK -> TalkTab(state, vm, hasMicPermission, requestMicPermission)
+        MainTab.TRACKPAD -> TrackpadScreen(
+            api = vm.api,
+            host = state.host,
+            port = port,
+            token = state.token,
+            modifier = Modifier.fillMaxSize(),
+        )
+        MainTab.APPROVALS -> ApprovalsTab(state, vm)
+        MainTab.SETTINGS -> SettingsTab(state, vm, currentTarget, onPickTarget)
+    }
+}
+
+@Composable
+private fun tabLabel(tab: MainTab, pending: Int): String =
+    if (tab == MainTab.APPROVALS && pending > 0) "${tab.label}($pending)" else tab.label
+
+@Composable
+private fun CompactTabBar(tab: MainTab, pending: Int, onSelect: (MainTab) -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 3.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            MainTab.values().forEach { item ->
+                if (item == tab) {
+                    FilledTonalButton(
+                        onClick = { onSelect(item) },
+                        modifier = Modifier.weight(1f).height(46.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp),
+                    ) { Text(tabLabel(item, pending), maxLines = 1) }
+                } else {
+                    TextButton(
+                        onClick = { onSelect(item) },
+                        modifier = Modifier.weight(1f).height(46.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp),
+                    ) { Text(tabLabel(item, pending), maxLines = 1) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SideTabBar(tab: MainTab, pending: Int, onSelect: (MainTab) -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .width(112.dp)
+                .fillMaxHeight()
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            MainTab.values().forEach { item ->
+                if (item == tab) {
+                    FilledTonalButton(
+                        onClick = { onSelect(item) },
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp),
+                    ) { Text(tabLabel(item, pending), maxLines = 1) }
+                } else {
+                    TextButton(
+                        onClick = { onSelect(item) },
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp),
+                    ) { Text(tabLabel(item, pending), maxLines = 1) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TalkTab(
+    state: AppUiState,
+    vm: BackseatViewModel,
+    hasMicPermission: Boolean,
+    requestMicPermission: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .imePadding()
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Column(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
+            ConnectionCard(state)
+            Spacer(Modifier.height(16.dp))
+
+            val talkModifier = if (hasMicPermission) {
+                Modifier.pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        vm.startTalk()
+                        try {
+                            waitForUpOrCancellation()
+                        } finally {
+                            vm.stopTalk()
                         }
                     }
-                } else {
-                    Modifier.clickable { permissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }
                 }
+            } else {
+                Modifier.clickable { requestMicPermission() }
+            }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(220.dp)
-                        .clip(RoundedCornerShape(32.dp))
-                        .background(
-                            if (state.recording) Color(0xFFF7D58B)
-                            else MaterialTheme.colorScheme.primaryContainer,
-                        )
-                        .then(talkModifier),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(if (state.recording) "松开结束" else "按住说话", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            if (!hasMicPermission) "需要麦克风权限，点这里授权"
-                            else if (state.recording) "正在把手机声音传给 Mac…"
-                            else "手机当无线麦克风",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(12.dp))
-                if (state.status.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(220.dp)
+                    .clip(RoundedCornerShape(32.dp))
+                    .background(
+                        if (state.recording) Color(0xFFF7D58B)
+                        else MaterialTheme.colorScheme.primaryContainer,
+                    )
+                    .then(talkModifier),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(if (state.recording) "松开结束" else "按住说话", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
                     Text(
-                        state.status,
+                        if (!hasMicPermission) "需要麦克风权限，点这里授权"
+                        else if (state.recording) "正在把手机声音传给 Mac…"
+                        else "手机当无线麦克风",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                     )
                 }
-                state.lastText?.let { text ->
-                    Spacer(Modifier.height(8.dp))
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                        Text(
-                            text,
-                            modifier = Modifier.padding(14.dp),
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                    }
-                }
-                state.error?.let { error ->
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        error,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.fillMaxWidth(),
-                        textAlign = TextAlign.Center,
-                    )
-                }
+            }
 
-                Spacer(Modifier.height(18.dp))
-                Text("常用键", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    KeyButton("回车", Modifier.weight(1f)) { vm.sendKey("enter") }
-                    KeyButton("退格", Modifier.weight(1f)) { vm.sendKey("backspace") }
-                    KeyButton("Esc", Modifier.weight(1f)) { vm.sendKey("esc") }
-                    KeyButton("Tab", Modifier.weight(1f)) { vm.sendKey("tab") }
-                }
-
-                Spacer(Modifier.height(20.dp))
-                Text("把文字输入 Mac", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(8.dp))
-                var prompt by rememberSaveable { mutableStateOf("") }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = prompt,
-                        onValueChange = { prompt = it },
-                        placeholder = { Text("输入或粘贴文字") },
-                        modifier = Modifier.weight(1f),
-                        maxLines = 3,
-                    )
-                    Button(
-                        onClick = {
-                            vm.sendPrompt(prompt)
-                            prompt = ""
-                        },
-                        enabled = prompt.isNotBlank(),
-                    ) { Text("输入") }
-                }
-                Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(12.dp))
+            if (state.status.isNotBlank()) {
                 Text(
-                    "原型版本：配对、状态、按住说话、常用键、文字输入。触控板、审批、离线收件箱等会继续补上。",
+                    state.status,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
+                )
+            }
+            state.lastText?.let { text ->
+                Spacer(Modifier.height(8.dp))
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Text(
+                        text,
+                        modifier = Modifier.padding(14.dp),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
+            }
+            state.error?.let { error ->
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    error,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
+                )
+            }
+
+            Spacer(Modifier.height(18.dp))
+            Text("常用键", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                KeyButton("回车", Modifier.weight(1f)) { vm.sendKey("enter") }
+                KeyButton("退格", Modifier.weight(1f)) { vm.sendKey("backspace") }
+                KeyButton("Esc", Modifier.weight(1f)) { vm.sendKey("esc") }
+                KeyButton("Tab", Modifier.weight(1f)) { vm.sendKey("tab") }
+            }
+
+            Spacer(Modifier.height(20.dp))
+            Text("把文字输入 Mac", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            var prompt by rememberSaveable { mutableStateOf("") }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = prompt,
+                    onValueChange = { prompt = it },
+                    placeholder = { Text("输入或粘贴文字") },
+                    modifier = Modifier.weight(1f),
+                    maxLines = 3,
+                )
+                Button(
+                    onClick = {
+                        vm.sendPrompt(prompt)
+                        prompt = ""
+                    },
+                    enabled = prompt.isNotBlank(),
+                ) { Text("输入") }
+            }
+            Spacer(Modifier.height(24.dp))
+            Text(
+                "原型版本：配对、状态、按住说话、常用键、文字输入。触控板、审批、离线收件箱等会继续补上。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ApprovalsTab(state: AppUiState, vm: BackseatViewModel) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Column(Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "待审批${if (state.pending.isNotEmpty()) "（${state.pending.size}）" else ""}",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    if (state.remote) "离开电脑模式" else "电脑上审批",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = state.remote,
+                    onCheckedChange = vm::setRemote,
+                )
             }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "离开电脑模式：Claude Code 的审批会推送到手机；关闭则回到 Mac 对话框处理。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
+            ApprovalsSection(
+                approvals = state.pending,
+                onDecision = vm::decideApproval,
+                errorMessage = state.error,
+                showHeader = false,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsTab(
+    state: AppUiState,
+    vm: BackseatViewModel,
+    currentTarget: String,
+    onPickTarget: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Column(Modifier.widthIn(max = 640.dp).fillMaxWidth()) {
+            ConnectionCard(state)
+            Spacer(Modifier.height(16.dp))
+
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Text("目标 App", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "默认跟随 Mac 前台应用；也可以固定到一个 App，Backseat 会先把焦点切过去。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onPickTarget,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (currentTarget.isBlank()) "跟随前台应用" else currentTarget)
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("离开电脑模式", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "把 Claude Code 审批推到手机；关闭交给 Mac。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(checked = state.remote, onCheckedChange = vm::setRemote)
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Text("连接", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+                    Text("${state.host}:${state.port}", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "局域网明文 HTTP；只在家里的 Wi-Fi 或可信 VPN 使用，不要把 8787/8788 暴露到公网。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = vm::disconnect,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("解除配对")
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+
+            Text(
+                "Backseat Android 0.1.0 原型 · 麦克风 16 kHz PCM · 触控板第一版走 HTTP，按住拖拽/缩放待 WebSocket。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(24.dp))
         }
     }
 }

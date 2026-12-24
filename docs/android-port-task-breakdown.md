@@ -20,14 +20,24 @@
 
 - 安装成功；小米需在开发者选项打开 **USB 安装**，并确认 `USB 安装管理` 的“已禁止…”列表里没有 Backseat。
 - 用已有 token 连接 `192.168.8.47:8787` 成功，主页正确显示 Mac 前台 App。
+- 清除 App 数据后，用 Mac 菜单里的 4 位配对码重新配对成功，token 正常保存。
 - **按住说话验证通过**：手机麦克风采集 → 16 kHz PCM 分片 → Mac 微信输入法，在 TextEdit 中识别出“语音测试：请把这段话变成文字，这是安卓手机语音”。
 - 回车、退格按键在 Mac TextEdit 生效；`/api/prompt` 把手机输入的 `hello android` 输入到 TextEdit。
-- 4 位配对码流程尚未在真机走一遍（原型测试走“已有 token”）；mDNS 发现还没做。
+- （第一版验证时）mDNS 发现还没做；随后在第一波并行中完成，见下。
+
+### 第一波并行/集成（2026-12-24 晚）
+
+- **P0 完成**：`data/BackseatApi.kt`、`data/Models.kt`、`audio/VoiceSession.kt` 已分包；`BackseatApi` 已覆盖 HTTP 8787 的全部现有接口（含审批、目标 App、输入框、鼠标/滚动/点击、离开电脑模式）；WebSocket 8788 仍待 T3.7。
+- **触控板 v1**：`feature/trackpad/`（trackpad 子代理）提供 `TrackpadScreen`，支持单指移动、单击/双击/三击、两指滚动、两指轻点右键、左/右键兜底按钮；HTTP 无 down/up，拖拽/缩放未做。已接入「触控板」页；真机单指滑动显示了「最近操作：移动指针」；点击/多指手势尚未在真机逐项验收。
+- **发现与目标 App**：`data/Discovery.kt` + `feature/target/TargetPicker.kt`（discovery 子代理）；已接入配对页「搜索同一 Wi-Fi 的 Mac」，测试成功发现 `lihaisongdeMacBook-Pro` → `192.168.8.47:8787`；目标 App 对话框能加载 Mac 应用列表；选择 App 尚未在真机切换验证。
+- **审批 UI**：`feature/approvals/`（approvals 子代理）提供 `ApprovalsSection`、高风险警示、允许/拒绝/交回电脑；已接入「审批」页；目前只验证了空状态，真实 Claude Code pending 卡片尚未真机验收。
+- **主界面**：新增「语音 / 触控板 / 审批 / 设置」四个 tab；手机为底部 tab，宽度 ≥ 720dp 时显示左侧 tab 栏；设置页包含目标 App、离开电脑模式、解除配对；配对页调用了 mDNS 发现。
 
 ### 尚未开始 / 下一步
 
-- 平板自适应布局、触控板、审批卡片、目标 App、离线收件箱、极简语音模式、后台/通知、设置页等都还没做。
-- 当前代码还是原型结构（4 个 Kotlin 文件），后续并行开发前先做一次小的目录/接口整理。
+- 平板双栏/大屏触控板专项布局、离线收件箱、极简语音模式、后台/通知、完整按键面板与输入框同步、按住拖拽/缩放（WebSocket）还没做。
+- 审批真实 pending、目标 App 切换、平板设备、多指手势、断线重连、设置持久化等需要继续真机验证。
+- 单元/UI 测试、发布签名、图标还没做。
 
 ## 1. 移植边界
 
@@ -214,7 +224,7 @@ apps/android/app/src/main/java/dev/backseat/android/
 
 - [x] 工程可构建（debug APK）。
 - [x] 安装到小米手机（开发者选项 USB 安装 / USB 调试安全设置）。
-- [x] 手机连接 Mac，主页显示“已连接 Mac”。（测试走“已有 token”；4 位配对码待验证）
+- [x] 手机连接 Mac，主页显示“已连接 Mac”。（token 与 4 位配对码均验证）
 - [x] 长按说话并松手，Mac 微信输入法能出字。
 - [x] 常用键在 Mac 生效。
 - [x] 文字输入在 Mac 当前输入框生效。
