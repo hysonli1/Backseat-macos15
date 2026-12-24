@@ -253,26 +253,20 @@ internal fun HomePhraseCard(
 }
 
 /**
- * 常用键行 + iOS 风格的「所有按键」浮动展开面板（方案 B）。
+ * 常用键行 + iOS 风格的「所有按键」浮动展开面板。
  *
  * 对齐 iOS：
  * - 这一行是 5 个键：逗号、⌘回车、换行、退格、键盘图标（所有按键）；展开时最后一键变成橙色填充；
- * - 点击最后一键，弹出浮动的 4 列网格（不是全高 bottom sheet），没有标题/分组，点外面或再点一次收起；
- * - 面板 6 列 × 3 行：左侧 4 列保持 iOS 的 12 个隐藏键（回车/esc/tab/空格、方向、句号、1/2/3）；
- * - 竖分隔线右侧 2 列放 Android 额外 6 键（⇧Tab、⌃C、⌘A、⌘C、4、⌘V），18 键三行对齐、无孤立尾行；
+ * - 点击最后一键，弹出浮动面板（不是全高 bottom sheet），没有标题/分组，点外面或再点一次收起；
+ * - 5 列 × 4 行：18 个键全部可见，方向键按标准倒 T 排布（↑ 居中，← ↓ → 下一行）；
+ * - 第 2 行 ↑ 左右两个空位是给方向键区留白，不是缺键；其余 14 个键围在四周；
  * - 长按键盘键仍可打开完整 22 键表。
  */
-private val IOS_FLOATING_KEYS = listOf(
-    KeyKind.ENTER, KeyKind.ESC, KeyKind.TAB, KeyKind.SPACE,
-    KeyKind.UP, KeyKind.DOWN, KeyKind.LEFT, KeyKind.RIGHT,
-    KeyKind.PERIOD, KeyKind.ONE, KeyKind.TWO, KeyKind.THREE,
-)
-
-/** Android 额外 6 键：放在 iOS 12 键右边两列，3 行对齐，不产生孤立尾行。 */
-private val ANDROID_EXTRA_KEYS = listOf(
-    KeyKind.SHIFT_TAB, KeyKind.CTRL_C,
-    KeyKind.CMD_A, KeyKind.CMD_C,
-    KeyKind.FOUR, KeyKind.CMD_V,
+private val FLOATING_KEY_ROWS: List<List<KeyKind?>> = listOf(
+    listOf(KeyKind.ENTER, KeyKind.ESC, KeyKind.TAB, KeyKind.SPACE, KeyKind.SHIFT_TAB),
+    listOf(KeyKind.CTRL_C, null, KeyKind.UP, null, KeyKind.CMD_A),
+    listOf(KeyKind.CMD_V, KeyKind.LEFT, KeyKind.DOWN, KeyKind.RIGHT, KeyKind.CMD_C),
+    listOf(KeyKind.PERIOD, KeyKind.ONE, KeyKind.TWO, KeyKind.THREE, KeyKind.FOUR),
 )
 
 private val QUICK_KEYS_WITH_MORE = listOf(
@@ -365,53 +359,35 @@ internal fun HomeKeysSection(
     }
 }
 
-/** 浮动面板内容：4 列网格；前 12 键对齐 iOS，分隔线后是 Android 额外 6 键。 */
+/** 浮动面板内容：5 列 × 4 行，方向键倒 T；18 键全部显示。 */
 @Composable
 private fun CompactAllKeysGrid(
     enabled: Boolean,
     onKey: (String) -> Unit,
     onText: (String) -> Unit,
 ) {
-    val colors = MaterialTheme.backseatColors
-    // 随屏宽自适应：手机约 340dp；窄屏收缩，最少 296dp（每键约 41dp，仍可点）。
-    val panelWidth = (LocalConfiguration.current.screenWidthDp - 48).coerceIn(296, 340).dp
-    val cellWidth = (panelWidth - 49.dp) / 6f
+    val gap = 6.dp
+    val padding = 6.dp
+    // 随屏宽自适应：常规手机 280dp；窄屏收缩，最少 252dp（每键约 43dp）。
+    val panelWidth = (LocalConfiguration.current.screenWidthDp - 56).coerceIn(252, 280).dp
+    val cellWidth = (panelWidth - padding * 2 - gap * 4) / 5f
     val rowHeight = 44.dp
-    val gridHeight = rowHeight * 3 + 6.dp * 2
-    Row(
+    Column(
         modifier = Modifier
             .width(panelWidth)
-            .padding(6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.Top,
+            .padding(padding),
+        verticalArrangement = Arrangement.spacedBy(gap),
     ) {
-        // 左 4 列：iOS 原生 4×3。
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            IOS_FLOATING_KEYS.chunked(4).forEach { keys ->
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    keys.forEach { kind ->
-                        CompactKeyCap(
-                            kind = kind,
-                            enabled = enabled,
-                            onClick = { kind.action.dispatch(onKey = onKey, onText = onText) },
-                            modifier = Modifier.width(cellWidth),
-                            height = rowHeight,
-                        )
-                    }
-                }
-            }
-        }
-        Box(
-            modifier = Modifier
-                .width(1.dp)
-                .height(gridHeight)
-                .background(colors.line),
-        )
-        // 右 2 列：Android 额外 6 键，与左侧三行对齐。
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ANDROID_EXTRA_KEYS.chunked(2).forEach { keys ->
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    keys.forEach { kind ->
+        FLOATING_KEY_ROWS.forEach { rowKeys ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+            ) {
+                rowKeys.forEach { kind ->
+                    if (kind == null) {
+                        // 方向键区的留白：让 ↑ 居中、← ↓ → 在下一行。
+                        Spacer(Modifier.width(cellWidth).height(rowHeight))
+                    } else {
                         CompactKeyCap(
                             kind = kind,
                             enabled = enabled,
