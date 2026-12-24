@@ -37,7 +37,7 @@ enum class SwipeDirection { LEFT, RIGHT, UP, DOWN }
  * - [PAGES]：前进 / 后退（左右轻扫）；
  * - [OFF]：不使用。
  *
- * 目前只持久化，由触控板后续读取；[keyFor] 给出与 iOS 一致的方向 → Mac 指令映射，
+ * 由触控板读取并实时生效；[keyFor] 给出与 iOS 一致的方向 → Mac 指令映射，
  * 其中 `app:` 前缀表示直接打开 Mac 上的 App（如调度中心），其余是 `/api/key` 的组合键。
  */
 enum class MultiFingerAction(val label: String) {
@@ -72,6 +72,7 @@ enum class MultiFingerAction(val label: String) {
  * @property threeFingerAction 三指轻扫动作，默认 [MultiFingerAction.SPACES]（对齐 iOS）。
  * @property fourFingerAction 四指轻扫动作，默认 [MultiFingerAction.OFF]（对齐 iOS）。
  * @property targetAppBundle 固定目标 App 的 bundle id；空串 = 跟随 Mac 前台应用（`/api/target` 语义）。
+ * @property voiceMode 是否进入极致语音模式；默认开（对齐 iOS），退出/进入时记住上次选择。
  */
 data class AppSettingsState(
     val themeMode: ThemeMode = AppSettings.DEFAULT_THEME_MODE,
@@ -81,6 +82,7 @@ data class AppSettingsState(
     val threeFingerAction: MultiFingerAction = AppSettings.DEFAULT_THREE_FINGER_ACTION,
     val fourFingerAction: MultiFingerAction = AppSettings.DEFAULT_FOUR_FINGER_ACTION,
     val targetAppBundle: String = AppSettings.DEFAULT_TARGET_APP_BUNDLE,
+    val voiceMode: Boolean = AppSettings.DEFAULT_VOICE_MODE,
 ) {
     /** 是否跟随 Mac 前台应用（没有固定目标 App）。 */
     val followFrontmostApp: Boolean get() = targetAppBundle.isBlank()
@@ -164,14 +166,17 @@ class AppSettings(
         )
     }
 
-    /** 设置三指轻扫动作并持久化（只存，触控板后续读取）。 */
+    /** 设置三指轻扫动作并持久化（触控板实时读取）。 */
     fun setThreeFingerAction(action: MultiFingerAction) = mutate { it.copy(threeFingerAction = action) }
 
-    /** 设置四指轻扫动作并持久化（只存，触控板后续读取）。 */
+    /** 设置四指轻扫动作并持久化（触控板实时读取）。 */
     fun setFourFingerAction(action: MultiFingerAction) = mutate { it.copy(fourFingerAction = action) }
 
     /** 固定目标 App 的 bundle id；传空串或纯空白 = 跟随 Mac 前台应用。自动去掉首尾空白。 */
     fun setTargetAppBundle(bundle: String) = mutate { it.copy(targetAppBundle = bundle.trim()) }
+
+    /** 记住是否使用极致语音模式（默认开）。 */
+    fun setVoiceMode(enabled: Boolean) = mutate { it.copy(voiceMode = enabled) }
 
     /** 所有设置恢复默认值并立即持久化。 */
     fun resetToDefaults() = mutate { AppSettingsState() }
@@ -208,6 +213,7 @@ class AppSettings(
             .putString(KEY_THREE_FINGER_ACTION, next.threeFingerAction.name)
             .putString(KEY_FOUR_FINGER_ACTION, next.fourFingerAction.name)
             .putString(KEY_TARGET_APP_BUNDLE, next.targetAppBundle)
+            .putBoolean(KEY_VOICE_MODE, next.voiceMode)
             .apply()
     }
 
@@ -231,6 +237,7 @@ class AppSettings(
             threeFingerAction = enumOrDefault(all[KEY_THREE_FINGER_ACTION], DEFAULT_THREE_FINGER_ACTION),
             fourFingerAction = enumOrDefault(all[KEY_FOUR_FINGER_ACTION], DEFAULT_FOUR_FINGER_ACTION),
             targetAppBundle = (all[KEY_TARGET_APP_BUNDLE] as? String)?.trim().orEmpty(),
+            voiceMode = (all[KEY_VOICE_MODE] as? Boolean) ?: DEFAULT_VOICE_MODE,
         )
     }
 
@@ -245,6 +252,7 @@ class AppSettings(
         const val KEY_THREE_FINGER_ACTION: String = "three_finger_action"
         const val KEY_FOUR_FINGER_ACTION: String = "four_finger_action"
         const val KEY_TARGET_APP_BUNDLE: String = "target_app_bundle"
+        const val KEY_VOICE_MODE: String = "voice_mode"
 
         /** 默认外观模式：跟随系统。 */
         val DEFAULT_THEME_MODE: ThemeMode = ThemeMode.SYSTEM
@@ -268,6 +276,9 @@ class AppSettings(
 
         /** 默认目标 App：空串 = 跟随 Mac 前台应用。 */
         const val DEFAULT_TARGET_APP_BUNDLE: String = ""
+
+        /** 默认进入极致语音模式；退出/进入时记住上次选择（对齐 iOS @AppStorage("voiceMode")）。 */
+        const val DEFAULT_VOICE_MODE: Boolean = true
 
         @Volatile
         private var instance: AppSettings? = null

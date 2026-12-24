@@ -68,6 +68,7 @@ adb shell getprop ro.build.version.release
 - 7 个测试类 / 66 个 JUnit 单元测试；`scripts/android-smoke.sh` 冒烟脚本（支持 `--walk-tabs`）；`TESTING.md`
 - 触控板读取设置：鼠标/滚动灵敏度实时生效、触觉反馈、三/四指轻扫（SPACES/PAGES，WS 下 open/key，HTTP 按键回退）
 - 极致语音模式全屏页（顶栏「语音模式」进入）：极简状态、大按住说话区域、上滑取消、计时/波形、已发送/错误卡
+- 默认进入极致语音模式并记住上次选择（对齐 iOS `voiceMode`）；审批 pending 时在语音页/任意非审批 tab 自动弹出底部审批卡（拒绝/允许/交回电脑）
 - 审批通知深链：点击通知打开审批 tab（EXTRA_OPEN_TAB / EXTRA_APPROVAL_ID，onCreate/onNewIntent）
 - 自适应应用图标：珊瑚橙底 + 白色麦克风
 
@@ -79,7 +80,7 @@ adb shell getprop ro.build.version.release
 - 离线收件箱语音识别的真机验收
 - 真正的后台/息屏说话真机验证、通知内联动作点击、快捷设置磁贴真机添加
 - 健壮的断线重连/长轮询、目标 App 切换/多指手势真机验证
-- iOS 视觉完全对齐（主屏仍 tab 式、默认未进极致语音模式）
+- iOS 视觉完全对齐（退出语音模式后的普通主界面仍是 tab 式，还未改成 iOS header + 内嵌触控板的单页）
 - Robolectric / Compose 仪器测试、平板矩阵、发布签名
 
 测试与冒烟：

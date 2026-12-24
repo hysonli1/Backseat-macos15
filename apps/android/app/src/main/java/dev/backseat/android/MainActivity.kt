@@ -41,6 +41,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -50,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -76,6 +78,7 @@ import dev.backseat.android.data.DiscoveredMac
 import dev.backseat.android.data.DiscoveryEvent
 import dev.backseat.android.data.MacDiscovery
 import dev.backseat.android.feature.approvals.ApprovalsSection
+import dev.backseat.android.feature.approvals.ApprovalCard
 import dev.backseat.android.feature.inbox.InboxPanel
 import dev.backseat.android.feature.keys.KeysSection
 import dev.backseat.android.feature.keys.MacInputSyncPanel
@@ -413,7 +416,8 @@ private fun MainScreen(
     val paneStateHolder = rememberSaveableStateHolder()
     var showTargetPicker by rememberSaveable { mutableStateOf(false) }
     var showMicTest by rememberSaveable { mutableStateOf(false) }
-    var voiceMode by rememberSaveable { mutableStateOf(false) }
+    var voiceMode by rememberSaveable { mutableStateOf(appSettings.snapshot().voiceMode) }
+    var dismissedApprovalId by rememberSaveable { mutableStateOf<String?>(null) }
     var currentTarget by rememberSaveable { mutableStateOf(appSettings.snapshot().targetAppBundle) }
     val port = state.port.toIntOrNull() ?: 8787
     val requestMicPermission: () -> Unit = {
@@ -432,16 +436,37 @@ private fun MainScreen(
         rightTab = next
     }
 
+    // 对齐 iOS：默认进入极致语音模式，进入/退出会记住上次选择。
+    fun setVoiceMode(on: Boolean) {
+        voiceMode = on
+        appSettings.setVoiceMode(on)
+    }
+
     // 审批通知深链：首次启动直接以审批为初始 tab；运行中 onNewIntent 通过 requestId 再触发。
     LaunchedEffect(deepLink?.requestId) {
         val request = deepLink ?: return@LaunchedEffect
-        voiceMode = false
         tab = request.tab
         rightTab = request.tab.asSecondaryTab()
         onDeepLinkConsumed(request.requestId)
     }
 
-    BackHandler(enabled = voiceMode) { voiceMode = false }
+    BackHandler(enabled = voiceMode) { setVoiceMode(false) }
+
+    // 对齐 iOS 的审批 bottom sheet：有 pending 时浮在语音页/任意 tab 上；正在审批页处理时不重复弹出。
+    val activeApproval = state.pending.firstOrNull()
+    if (activeApproval != null &&
+        activeApproval.id != dismissedApprovalId &&
+        (voiceMode || tab != MainTab.APPROVALS)
+    ) {
+        ApprovalBottomSheet(
+            approval = activeApproval,
+            pendingCount = state.pending.size,
+            connected = state.connected,
+            errorMessage = state.error,
+            onDecision = vm::decideApproval,
+            onDismiss = { dismissedApprovalId = activeApproval.id },
+        )
+    }
 
     if (voiceMode) {
         VoiceModeScreen(
@@ -457,7 +482,7 @@ private fun MainScreen(
             onStartTalk = vm::startTalk,
             onStopTalk = vm::stopTalk,
             onCancelTalk = vm::cancelTalk,
-            onExit = { voiceMode = false },
+            onExit = { setVoiceMode(false) },
         )
         return
     }
@@ -511,7 +536,7 @@ private fun MainScreen(
                 title = { Text("Backseat", fontWeight = FontWeight.Bold) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 actions = {
-                    TextButton(onClick = { voiceMode = true }) { Text("语音模式") }
+                    TextButton(onClick = { setVoiceMode(true) }) { Text("语音模式") }
                     TextButton(onClick = vm::disconnect) { Text("退出") }
                 },
             )
@@ -1028,6 +1053,86 @@ private fun SettingsTab(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+/**
+ * iOS 风格的审批底部弹层：应用内任何主界面（包括极致语音模式）收到 pending 时自动浮出。
+ * 单条审批卡由 [ApprovalCard] 负责展示/风险提示/三选一，实际提交仍走 ViewModel。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ApprovalBottomSheet(
+    approval: dev.backseat.android.data.PendingApproval,
+    pendingCount: Int,
+    connected: Boolean,
+    errorMessage: String?,
+    onDecision: (dev.backseat.android.data.PendingApproval, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Claude Code 审批",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        if (connected) "手机可远程处理 · 右侧还有 ${(pendingCount - 1).coerceAtLeast(0)} 条"
+                        else "当前未连接 Mac，请检查网络",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.backseatColors.accent.copy(alpha = 0.14f),
+                    contentColor = MaterialTheme.backseatColors.accent,
+                ) {
+                    Text(
+                        "待审批 $pendingCount",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            ApprovalCard(
+                approval = approval,
+                onDecision = onDecision,
+                enabled = connected,
+            )
+            errorMessage?.takeIf { it.isNotBlank() }?.let { message ->
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    message,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "下拉可暂时收起；也可在「语音模式」退出后到审批页处理。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

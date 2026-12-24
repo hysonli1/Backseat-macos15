@@ -41,6 +41,8 @@ cd apps/android
 
 > 同日集成后的设置页顶部改为「外观 / 触控与反馈」（目标 App 移到下方）：`--walk-tabs` 对「设置」的期望已更新为 `外观|触控与反馈|目标 App|解除配对`，并在最新构建上复跑通过。
 
+> 默认进入极致语音模式（对齐 iOS）后，脚本会先点界面上的「退出语音模式」进入 5-tab 主界面做检查；全部完成后若仍在主界面，会点「语音模式」恢复。因此脚本现在会通过 UI 临时改变 `voice_mode`（上次模式）偏好，正常跑完会恢复；若中途失败可能停在普通模式，可在 App 里再点一次「语音模式」。
+
 ## 2. 单元测试（JVM）
 
 ### 2.1 依赖与位置
@@ -139,8 +141,8 @@ Gradle 偶尔打印 `Detected multiple Kotlin daemon sessions` 之类的 warning
 
 ### 3.4 数据安全约定
 
-- 脚本**不执行** `adb uninstall`、`pm clear`、`run-as`，不读写、更不删除 SharedPreferences/应用数据库/token/短语/收件箱/配对信息。
-- 只调用：`adb install -r`（覆盖安装、保留数据）、`am force-stop`、`am start`、`dumpsys`、`uiautomator dump`、`exec-out cat`、可选的 `input tap`（仅 tab 标签中心）。
+- 脚本**不执行** `adb uninstall`、`pm clear`、`run-as`，不直接读写、更不删除 SharedPreferences/应用数据库/token/短语/收件箱/配对信息。为检查 5-tab 主界面，它会通过 UI 点击「退出语音模式」并在结束时点击「语音模式」，这会临时改动 `voice_mode`（上次模式）这一个偏好；正常结束会恢复，中途失败可能停在普通模式。
+- 只调用：`adb install -r`（覆盖安装、保留数据）、`am force-stop`、`am start`、`dumpsys`、`uiautomator dump`、`exec-out cat`、可选的 `input tap`（tab 标签中心，以及「退出语音模式」/「语音模式」入口中心）。
 - 唯一写到设备上的临时文件：`/data/local/tmp/backseat-smoke-ui.xml`，`trap cleanup EXIT` 在退出时 `rm -f` 这个精确路径；本地 `mktemp -d` 临时目录（`${TMPDIR:-/tmp}/backseat-smoke.*`）也只清理自己创建的那个。
 - 不点「按住说话」大按钮、不点按键/短语/发送/审批按钮——避免向 Mac 发送真实输入或做出审批决定。因此它验证的是**安装、冷启动、前台、关键文本、tab 导航**，不是完整功能验收。
 

@@ -34,6 +34,7 @@ TMP_DIR=""
 UI_FILE=""
 UI_DUMP_OK=0
 UI_LAST_ERROR=""
+VOICE_MODE_AUTO_EXITED=0
 
 usage() {
     cat <<'EOF'
@@ -448,6 +449,14 @@ wait_for_ui_ready() {
     local deadline=$(( $(date +%s) + UI_TIMEOUT ))
     while :; do
         if refresh_ui; then
+            # 默认进入极致语音模式（对齐 iOS）：先点「退出语音模式」进入 tab 主界面再检查。
+            if ! has_all_tabs && ui_has_text "退出语音模式"; then
+                if tap_tab "退出语音模式"; then
+                    VOICE_MODE_AUTO_EXITED=1
+                    sleep 1
+                    continue
+                fi
+            fi
             if main_ready; then
                 SCREEN="main"
                 return 0
@@ -652,6 +661,14 @@ main() {
         if ! walk_tabs; then
             err "冒烟失败：tab 遍历未通过。"
             exit 6
+        fi
+    fi
+
+    if [[ "$VOICE_MODE_AUTO_EXITED" -eq 1 && "$SCREEN" == "main" ]]; then
+        # 脚本临时退出了语音模式；若仍回到主界面则重新进入，避免改变用户上次的模式选择。
+        if refresh_ui && tap_tab "语音模式"; then
+            step "已恢复极致语音模式"
+            sleep 1
         fi
     fi
 
