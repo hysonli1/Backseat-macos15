@@ -1,12 +1,18 @@
 package dev.backseat.android.feature.trackpad
 
+import android.os.SystemClock
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
-import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.changedToDown
+import dev.backseat.android.data.InputSocketProtocol
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 /** 单指位移 → 指针位移的灵敏度：手指移动 1px，Mac 指针移动约 1.5px。 */
 internal const val MOUSE_GAIN = 1.5f
@@ -14,11 +20,29 @@ internal const val MOUSE_GAIN = 1.5f
 /** 双指位移 → 滚动的增益（与 iOS 端一致）。 */
 internal const val SCROLL_GAIN = 1.6f
 
+/** 双指捏合 → 缩放的增益（与 iOS 端一致）：两指距离增大 1px，zoom 量约 1.2。 */
+internal const val ZOOM_GAIN = 1.2f
+
 /** 轻点后多久内再次轻点算双击（任务要求 <350ms）。 */
 internal const val DOUBLE_TAP_WINDOW_MS = 350L
 
 /** 一次轻点从按下到抬起的最大时长，超过不算点击。 */
 internal const val TAP_MAX_DURATION_MS = 350L
+
+/** 单指按住多久（不发生移动）进入拖拽（iOS 端为 0.45 秒，与系统长按时长接近）。 */
+internal const val LONG_PRESS_DRAG_MS = 450L
+
+/**
+ * 松手惯性：取手指速度的 30%（与 iOS 端一致），再乘 [SCROLL_GAIN] 换向。
+ * Mac 端收到 fling 后用约 90ms 时间常数平滑减速。
+ */
+internal const val FLING_VELOCITY_FACTOR = 0.3f
+
+/** 松手前多久内还有移动才算“还在动”，停住再抬手不产生惯性。 */
+internal const val FLING_LIVE_WINDOW_MS = 80L
+
+/** 捏合 / 滚动判定系数：两指间距变化明显大于整体平移才算捏合（与 iOS 端一致）。 */
+private const val PINCH_DOMINANCE = 1.3f
 
 /** Mac 的 `click.state` 取值上限（服务端会 clamp 到 1..3）。 */
 private const val MAX_CLICK_STATE = 3
@@ -51,19 +75,28 @@ internal class TapTracker(
     }
 }
 
+/** 本次两指手势已经判定出的模式；判定后直到所有手指抬起都不再改变。 */
+private enum class TwoFingerMode { UNDECIDED, SCROLL, PINCH }
+
 /**
- * 触控板手势识别（Jetpack Compose pointerInput）。
+ * 触控板手势识别（Jetpack Compose pointerInput）。所有输入都经 [TrackpadInputSender] 发送：
+ * WebSocket 可用时走低延迟常连接，断开时基础动作回退 HTTP；仅 WS 支持的动作会禁用。
  *
- * - 单指拖动：超过 touchSlop 后按 [MOUSE_GAIN] 发送 `/api/mouse`；
- * - 单指轻点：`/api/click` 左键（连点由 [taps] 决定 state=1/2/3）；
- * - 两指轻点：`/api/click` 右键 state=1；
- * - 两指拖动：超过 touchSlop 后发送 `/api/scroll`；
- *   发送值 = -手指位移 × [SCROLL_GAIN]（自然滚动：手指下滑，页面内容向下，与 iOS 端一致）；
- * - 三指及以上：整个手势忽略；
- * - HTTP v1 没有按下/抬起事件，因此不实现按住拖拽与捏合缩放。
+ * - 单指拖动：超过 touchSlop 后按 [MOUSE_GAIN] 发送 mouse（浏览器/桌面端即移动指针）；
+ * - 单指轻点：click 左键（连点由 [taps] 决定 state=1/2/3）；
+ * - 单指按住不动 [LONG_PRESS_DRAG_MS]：发送 down，之后移动按 [MOUSE_GAIN] 发送 mouse，抬起发送 up；
+ *   仅 WebSocket 可用时生效，断开时不发送 down（UI 已明示禁用）；拖拽中途断线会立刻结束拖拽，
+ *   重连后由 [TrackpadInputSender] 自动补发 up，避免 Mac 左键卡住；
+ * - 两指轻点：click 右键 state=1；
+ * - 两指拖动：先判定是滚动还是捏合（看间距变化 vs 整体平移，超过 touchSlop 才判定，整次手势不变）：
+ *   * 滚动：发送 scroll，发送值 = -手指位移 × [SCROLL_GAIN]（自然滚动：与 iOS 端一致）；
+ *     松手时若还在移动，发 fling 惯性（-速度 × 0.3 × [SCROLL_GAIN]）；停住再松手发 0,0 结束 Mac 侧滚动手势；
+ *   * 捏合：发送 zoom（两指张开 dd>0 = 放大，dd × [ZOOM_GAIN]），仅 WebSocket 可用；断开时判定为滚动。
+ * - 三指及以上：整个手势忽略（不响应，也不会退化成单指/双指动作）；
+ * - 一次手势从第一根手指按下开始，到所有手指抬起结束；中途增减手指不会让指针跳变：
+ *   单指阶段一旦出现过第二根手指，本次手势剩余的最后一根手指也不再移动指针；
+ * - 进入拖拽后，其它手指不参与手势；拖拽手指抬起即结束拖拽（与 iOS 一致）。
  *
- * 一次手势从第一根手指按下开始，到所有手指抬起结束；中途增减手指不会让指针跳变：
- * 单指阶段一旦出现过第二根手指，本次手势剩余的最后一根手指也不再移动指针。
  * 事件在每个 pointer event 上消费，避免父容器（例如滚动列表）抢走手势。
  */
 internal suspend fun PointerInputScope.detectTrackpadGestures(
@@ -80,88 +113,265 @@ internal suspend fun PointerInputScope.detectTrackpadGestures(
         val downTime = event.changes.firstOrNull { it.changedToDown() }?.uptimeMillis ?: 0L
         var endTime = downTime
         var peakPointers = 0
+        var prevPressed = 0
         var travel = 0f
-        var dragging = false
-        var scrolling = false
+        var moving = false
         var pending = Offset.Zero
 
-        while (true) {
-            endTime = event.changes.maxOfOrNull { it.uptimeMillis } ?: endTime
-            // 鼠标悬停 / 滚轮等非触摸事件不参与手势，也不能让当前手势误以为手指已全部抬起。
-            val isTouchEvent = event.changes.any { it.pressed || it.previousPressed }
-            if (isTouchEvent) {
+        var twoMode = TwoFingerMode.UNDECIDED
+        var pinchAccum = 0f
+        var panAccum = 0f
+        var lastDistance = -1f
+        var velocity = Offset.Zero
+        var lastMoveTime = downTime
+        var scrollSent = false
+        var zoomSent = false
+
+        // 长按拖拽状态。
+        var holdPending = true
+        var dragDown = false
+        var dragCanceled = false
+        var dragPointerId: PointerId? = null
+        var solePointerId: PointerId? = null
+
+        /** 到达长按时间：只有 WS 可用时才真正按下；否则本次按住不再重试。 */
+        val beginDrag = {
+            val pointerId = solePointerId
+            if (sender.socketReady && pointerId != null) {
+                pending = Offset.Zero
+                dragDown = true
+                dragCanceled = false
+                dragPointerId = pointerId
+                taps.reset()
+                sender.mouseDown()
+            }
+        }
+
+        try {
+            while (true) {
+                endTime = event.changes.maxOfOrNull { it.uptimeMillis } ?: endTime
+                // 鼠标悬停 / 滚轮等非触摸事件不参与手势，也不能让当前手势误以为手指已全部抬起。
+                val isTouchEvent = event.changes.any { it.pressed || it.previousPressed }
+                if (!isTouchEvent) {
+                    event = awaitPointerEvent(PointerEventPass.Main)
+                    continue
+                }
+
                 val pressed = event.changes.count { it.pressed }
+                val now = event.changes.maxOfOrNull { it.uptimeMillis } ?: endTime
+
                 if (pressed > 0) {
                     peakPointers = max(peakPointers, pressed)
                     val delta = centroidDelta(event.changes)
-                    if (delta != Offset.Zero) {
+
+                    if (dragDown) {
+                        // 拖拽中：只用按下时那根手指的位移；其它手指不参与，也不会触发滚动/缩放/右键。
+                        val dragChange = event.changes.firstOrNull { it.id == dragPointerId }
                         when {
-                            // 单指：移动指针。peakPointers==1 保证多指手势后的最后一根手指不会带动指针。
+                            dragChange == null || !dragChange.pressed -> {
+                                // 拖拽手指抬起（或丢失）：松手，本次手势不再响应其它手指。
+                                sender.mouseUp()
+                                dragDown = false
+                                dragCanceled = true
+                                taps.reset()
+                            }
+                            !sender.socketReady -> {
+                                // 拖拽中途 WS 断开：立刻结束拖拽；重连后 sender 会自动补发 up。
+                                sender.mouseUp()
+                                dragDown = false
+                                dragCanceled = true
+                                taps.reset()
+                            }
+                            dragChange.previousPressed -> {
+                                val dx = dragChange.position.x - dragChange.previousPosition.x
+                                val dy = dragChange.position.y - dragChange.previousPosition.y
+                                if (dx != 0f || dy != 0f) {
+                                    sender.moveBy(dx * MOUSE_GAIN, dy * MOUSE_GAIN)
+                                }
+                            }
+                        }
+                    } else if (!dragCanceled) {
+                        when {
+                            peakPointers >= 3 -> {
+                                // 三指及以上：忽略；不触发长按，也不再响应本次手势的任何移动/点击。
+                                holdPending = false
+                            }
+
                             peakPointers == 1 && pressed == 1 -> {
+                                solePointerId = event.changes.firstOrNull { it.pressed }?.id
                                 travel += delta.getDistance()
-                                if (dragging) {
-                                    sender.moveBy(delta.x * MOUSE_GAIN, delta.y * MOUSE_GAIN)
+                                if (moving) {
+                                    if (delta != Offset.Zero) {
+                                        sender.moveBy(delta.x * MOUSE_GAIN, delta.y * MOUSE_GAIN)
+                                    }
                                 } else {
                                     pending += delta
                                     // 超过 slop 才发送，轻点时的轻微抖动不会移动 Mac 指针；
-                                    // 一旦认定为拖动，把按下以来的位移一并补发。
+                                    // 一旦认定为拖动，把按下以来的位移一并补发；同时取消长按。
                                     if (travel > touchSlop) {
-                                        dragging = true
-                                        sender.moveBy(pending.x * MOUSE_GAIN, pending.y * MOUSE_GAIN)
+                                    if (travel > touchSlop) {
+                                        moving = true
+                                        holdPending = false
+                                        val initial = pending
                                         pending = Offset.Zero
+                                        sender.moveBy(initial.x * MOUSE_GAIN, initial.y * MOUSE_GAIN)
+                                    }
                                     }
                                 }
                             }
 
-                            // 两指：滚动。
                             peakPointers == 2 && pressed == 2 -> {
-                                travel += delta.getDistance()
-                                if (scrolling) {
-                                    sender.scrollBy(-delta.x * SCROLL_GAIN, -delta.y * SCROLL_GAIN)
-                                } else {
-                                    pending += delta
-                                    if (travel > touchSlop) {
-                                        scrolling = true
-                                        sender.scrollBy(-pending.x * SCROLL_GAIN, -pending.y * SCROLL_GAIN)
-                                        pending = Offset.Zero
+                                holdPending = false
+                                val d = twoFingerDistance(event.changes)
+                                if (prevPressed != 2) {
+                                    // 两指组合刚形成（或换了一根手指）：重新取基准，避免距离跳变。
+                                    lastDistance = d
+                                    pinchAccum = 0f
+                                    panAccum = 0f
+                                }
+                                val dd = if (lastDistance >= 0f) d - lastDistance else 0f
+                                lastDistance = d
+                                // 间距变化与整体平移都计入 travel：捏合/滚动不会在松手时被误判成两指轻点。
+                                travel += delta.getDistance() + abs(dd)
+
+                                when (twoMode) {
+                                    TwoFingerMode.UNDECIDED -> {
+                                        pinchAccum += abs(dd)
+                                        panAccum += delta.getDistance()
+                                        if (max(pinchAccum, panAccum) > touchSlop) {
+                                            twoMode = if (sender.socketReady && pinchAccum > panAccum * PINCH_DOMINANCE) {
+                                                TwoFingerMode.PINCH
+                                            } else {
+                                                // WS 未连接时不进入捏合（缩放被禁用），两指动作只做滚动。
+                                                TwoFingerMode.SCROLL
+                                            }
+                                            velocity = Offset.Zero
+                                            lastMoveTime = now
+                                        }
+                                    }
+
+                                    TwoFingerMode.PINCH -> {
+                                        if (sender.socketReady && dd != 0f) {
+                                            // 两指张开（dd>0）= 放大。
+                                            sender.zoomBy(dd * ZOOM_GAIN)
+                                            zoomSent = true
+                                        }
+                                    }
+
+                                    TwoFingerMode.SCROLL -> {
+                                        if (delta != Offset.Zero) {
+                                            sender.scrollBy(-delta.x * SCROLL_GAIN, -delta.y * SCROLL_GAIN)
+                                            scrollSent = true
+                                            val dt = (now - lastMoveTime).coerceAtLeast(1L)
+                                            lastMoveTime = now
+                                            // 平滑后的手指速度（px/s），方向与手指位移一致。
+                                            val instX = delta.x / dt * 1000f
+                                            val instY = delta.y / dt * 1000f
+                                            velocity = Offset(
+                                                velocity.x * 0.6f + instX * 0.4f,
+                                                velocity.y * 0.6f + instY * 0.4f,
+                                            )
+                                        }
                                     }
                                 }
                             }
-
-                            else -> Unit
                         }
                     }
                 }
 
                 // 消费所有变化，防止父容器把这个区域当作滚动/点击。三指及以上也消费但不响应。
                 event.changes.forEach { it.consume() }
-
                 if (pressed == 0) break
+                prevPressed = pressed
+
+                // 长按判定：只对“单指按住且还没移动”的静止阶段计时。
+                if (
+                    holdPending && !dragDown && !dragCanceled && !moving &&
+                    peakPointers == 1 && pressed == 1
+                ) {
+                    val remaining = LONG_PRESS_DRAG_MS - (SystemClock.uptimeMillis() - downTime)
+                    if (remaining <= 0) {
+                        holdPending = false
+                        beginDrag()
+                    } else {
+                        val next = withTimeoutOrNull(remaining) {
+                            awaitPointerEvent(PointerEventPass.Main)
+                        }
+                        if (next == null) {
+                            holdPending = false
+                            beginDrag()
+                            event = awaitPointerEvent(PointerEventPass.Main)
+                        } else {
+                            event = next
+                        }
+                        continue
+                    }
+                }
+
+                event = awaitPointerEvent(PointerEventPass.Main)
             }
-            event = awaitPointerEvent(PointerEventPass.Main)
+        } finally {
+            // 手势被取消（离开界面、协程取消）：如果按下过，尽量补 up；正常抬起路径已在上面发送过。
+            if (dragDown) {
+                dragDown = false
+                sender.mouseUp()
+            }
         }
 
         val duration = endTime - downTime
-        val isTap = duration in 0..TAP_MAX_DURATION_MS && travel <= touchSlop
+        val isTap = duration in 0..TAP_MAX_DURATION_MS && travel <= touchSlop &&
+            !dragDown && !dragCanceled
+
         when {
-            dragging || scrolling -> {
+            dragCanceled -> {
+                // 拖拽已结束/中断；本次手势不再产生点击。
+                taps.reset()
+            }
+
+            peakPointers == 2 && twoMode == TwoFingerMode.SCROLL && scrollSent -> {
+                taps.reset()
+                sender.flushNow()
+                if (sender.socketReady) {
+                    // 松手时还在动才有惯性；停住再抬手不产生惯性，但仍发一次 0,0 让 Mac 结束滚动手势。
+                    val live = SystemClock.uptimeMillis() - lastMoveTime < FLING_LIVE_WINDOW_MS
+                    val fling = if (live) {
+                        Offset(
+                            -velocity.x * (FLING_VELOCITY_FACTOR * SCROLL_GAIN),
+                            -velocity.y * (FLING_VELOCITY_FACTOR * SCROLL_GAIN),
+                        )
+                    } else {
+                        Offset.Zero
+                    }
+                    sender.fling(clampDelta(fling.x), clampDelta(fling.y))
+                }
+            }
+
+            peakPointers == 2 && twoMode == TwoFingerMode.PINCH && zoomSent -> {
                 taps.reset()
                 sender.flushNow()
             }
+
             isTap && peakPointers == 1 -> {
                 sender.click(right = false, state = taps.next(endTime))
             }
+
             isTap && peakPointers == 2 -> {
                 taps.reset()
                 sender.click(right = true, state = 1)
             }
+
             else -> {
-                // 长按不动、三指及以上、以及抬指后超过点击时长：不算点击。
+                // 长按未进入拖拽、移动未超过 slop 后松手、三指及以上、抬指后超过点击时长：不算点击。
                 taps.reset()
+                sender.flushNow()
             }
         }
     }
 }
+
+/** 把惯性位移转成整数并 clamp 到 Mac 端单个 fling 消息的上限（±3000）。 */
+private fun clampDelta(value: Float): Int =
+    value.roundToInt().coerceIn(-InputSocketProtocol.MAX_DELTA, InputSocketProtocol.MAX_DELTA)
 
 /**
  * 当前仍按下的各指的“平均位移”。
@@ -181,4 +391,21 @@ private fun centroidDelta(changes: List<PointerInputChange>): Offset {
     }
     if (pressed == 0) return Offset.Zero
     return Offset(sum.x / pressed, sum.y / pressed)
+}
+
+/** 当前两指间距（px）；不是正好两指按下时返回 0。 */
+private fun twoFingerDistance(changes: List<PointerInputChange>): Float {
+    var first: PointerInputChange? = null
+    var second: PointerInputChange? = null
+    for (change in changes) {
+        if (!change.pressed) continue
+        if (first == null) {
+            first = change
+        } else if (second == null) {
+            second = change
+        }
+    }
+    val a = first ?: return 0f
+    val b = second ?: return 0f
+    return (a.position - b.position).getDistance()
 }

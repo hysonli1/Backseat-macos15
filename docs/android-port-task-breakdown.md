@@ -30,14 +30,23 @@
 - **P0 完成**：`data/BackseatApi.kt`、`data/Models.kt`、`audio/VoiceSession.kt` 已分包；`BackseatApi` 已覆盖 HTTP 8787 的全部现有接口（含审批、目标 App、输入框、鼠标/滚动/点击、离开电脑模式）；WebSocket 8788 仍待 T3.7。
 - **触控板 v1**：`feature/trackpad/`（trackpad 子代理）提供 `TrackpadScreen`，支持单指移动、单击/双击/三击、两指滚动、两指轻点右键、左/右键兜底按钮；HTTP 无 down/up，拖拽/缩放未做。已接入「触控板」页；真机单指滑动显示了「最近操作：移动指针」；点击/多指手势尚未在真机逐项验收。
 - **发现与目标 App**：`data/Discovery.kt` + `feature/target/TargetPicker.kt`（discovery 子代理）；已接入配对页「搜索同一 Wi-Fi 的 Mac」，测试成功发现 `lihaisongdeMacBook-Pro` → `192.168.8.47:8787`；目标 App 对话框能加载 Mac 应用列表；选择 App 尚未在真机切换验证。
-- **审批 UI**：`feature/approvals/`（approvals 子代理）提供 `ApprovalsSection`、高风险警示、允许/拒绝/交回电脑；已接入「审批」页；目前只验证了空状态，真实 Claude Code pending 卡片尚未真机验收。
-- **主界面**：新增「语音 / 触控板 / 审批 / 设置」四个 tab；手机为底部 tab，宽度 ≥ 720dp 时显示左侧 tab 栏；设置页包含目标 App、离开电脑模式、解除配对；配对页调用了 mDNS 发现。
+- **审批 UI**：`feature/approvals/`（approvals 子代理）提供 `ApprovalsSection`、高风险警示、允许/拒绝/交回电脑；已接入「审批」页；真实 pending 卡片与拒绝流程在第二波补齐验证（见下）。
+- **主界面**：新增「语音 / 触控板 / 审批 / 设置」四个 tab，第二波再加入「收件箱」；手机为底部 tab，宽度 ≥ 720dp 时显示左侧 tab 栏；设置页包含目标 App、离开电脑模式、解除配对；配对页调用了 mDNS 发现。
+
+### 第二波并行/集成（2026-12-24 晚）
+
+- **触控板 v2**：`data/InputSocket.kt` + `feature/trackpad/`（ws-input 子代理）已接入 WebSocket 8788（hello 鉴权、退避重连、HTTP 回退），新增长按 0.45s 拖拽（down/up）、双指捏合 zoom、松手 fling。真机确认 `WebSocket 已连接（端口 8788）`，单指滑动显示「最近操作：移动指针」；拖拽/缩放/惯性尚未在真机逐项验收。
+- **按键/短语/输入框**：`feature/keys/`（keys-input 子代理）已接入 TalkTab：`KeysSection`（常用键 + 所有按键展开）、`PhraseSection`（SharedPreferences 持久化、管理对话框）、`MacInputSyncPanel`（`/api/input` 读取、编辑、写入、发送、清空）。真机看到完整常用键和「Mac 输入框」已读取；逐键/输入框写回/短语发送尚未逐项验收。
+- **语音增强**：`feature/talk/TalkGesture` 上滑取消已接到 TalkTab；真机「按住说话 → 上滑松手」显示「已取消」，不发送；普通按住松手仍显示「已发送」。`MicTestScreen` 接到设置页「打开麦克风测试」；页面能打开并显示权限/电平/完整说明，实际录音测试尚未点。
+- **收件箱**：`feature/inbox/`（inbox 子代理）已接入「收件箱」tab；真机手动添加 `hello inbox` 成功持久化，随后删除并清空队列。系统语音识别 `SpeechRecognizer` 尚未真机录音验证。
+- **真实审批验证**：从本机发一个模拟 `PermissionRequest`（Bash / `git push origin main`），手机收到 1 条 pending，显示高风险红色卡片；点「拒绝」后 Mac hook 收到 `decision.behavior = deny`，手机队列清空，Mac pending 归 0。
+- 当前共有 tab：语音 / 触控板 / 审批 / 收件箱 / 设置（手机底部 5 个 tab）；宽屏仍为左侧栏。
 
 ### 尚未开始 / 下一步
 
-- 平板双栏/大屏触控板专项布局、离线收件箱、极简语音模式、后台/通知、完整按键面板与输入框同步、按住拖拽/缩放（WebSocket）还没做。
-- 审批真实 pending、目标 App 切换、平板设备、多指手势、断线重连、设置持久化等需要继续真机验证。
-- 单元/UI 测试、发布签名、图标还没做。
+- 平板双栏/大屏触控板专项布局、极简语音模式、后台/通知、Android 14+ 麦克风前台服务、通知动作/快捷设置磁贴还没做。
+- 真机待验收：长按拖拽/捏合/惯性、逐键、Mac 输入框写回、短语发送、离线语音识别、麦克风测试录音、目标 App 切换、平板设备。
+- 设置持久化、断线重连细节、完整 QA/单元测试、发布签名/图标还没做。
 
 ## 1. 移植边界
 

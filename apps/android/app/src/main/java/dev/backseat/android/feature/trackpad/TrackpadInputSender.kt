@@ -2,30 +2,42 @@ package dev.backseat.android.feature.trackpad
 
 import android.os.SystemClock
 import dev.backseat.android.data.BackseatApi
+import dev.backseat.android.data.InputSocketClient
+import dev.backseat.android.data.InputSocketProtocol
+import dev.backseat.android.data.InputSocketState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /**
- * 触控板的网络发送器（HTTP v1）。
+ * 触控板的网络发送器（v2：WebSocket 8788 优先，HTTP 8787 回退）。
  *
  * - 手势回调只做浮点累积，不直接发请求；
- * - 最多每 [FLUSH_INTERVAL_MS] 毫秒把累积量取整成一帧，经单个 worker 串行调用 [BackseatApi]，
- *   既避免“每像素一次请求”，也避免同一手势的旧请求晚于新请求到达 Mac；
- * - 点击前先把尚未发出的移动立即入队，保证“先移动到位再点击”的顺序；
- * - 所有协程都在调用方传入的 scope（rememberCoroutineScope 创建）里运行，
- * - 网络慢时最多排队 [MAX_QUEUED_MOTION] 帧移动，其余先留在累积量里等 worker 腾出空位；
- *   点击前和手势结束用 force 冲刷，保证顺序，也避免断网期间堆出海量过期位移；
- *   离开界面时调用 [close] 取消 worker、待发送帧和队列。
+ * - 最多每 [SOCKET_FLUSH_INTERVAL_MS]（WS 已连接，约 60fps）或 [HTTP_FLUSH_INTERVAL_MS]（HTTP 回退，约 30fps）
+ *   把累积量取整成一帧，经单个 worker 按 FIFO 顺序发送，既避免“每像素一次请求”，也保证
+ *   “先移动到位再点击 / 先移动到位再抬起”的顺序；
+ * - [Command.Mouse] / [Command.Scroll] / [Command.Click] 优先走 WebSocket，发送失败（未连接、队列满）时回退
+ *   [BackseatApi] 的 HTTP 接口；HTTP 回退期间状态文案带“（HTTP 回退）”；
+ * - [Command.Down] / [Command.Up] / [Command.Zoom] / [Command.Fling] 仅 WebSocket 支持，断开时丢弃，不做 HTTP 回退；
+ * - 长按拖拽按下后（[mouseDown]）到抬起（[mouseUp]）之间，移动帧与 up 只走 WebSocket：
+ *   如果此时连接断开，不会回退 HTTP（避免没有按下按钮就移动指针，或让 Mac 一直处于按下状态）。
+ *   连接断开期间即使是手势层晚一步才发现，[Command.Down] 过但未发出 [Command.Up]，重连成功后会先补发一次 `up`，
+ *   防止 Mac 端左键卡在按下状态；
+ * - 所有协程都在调用方传入的 scope（rememberCoroutineScope 创建）里运行；
+ * - 网络慢时最多排队 [MAX_QUEUED_MOTION] 帧移动/滚动/缩放，其余先留在累积量里等 worker 腾出空位；
+ * - 离开界面时调用 [close]：尽量先补发 `up`，再取消 worker、待发送帧、队列与 socket 状态监听。
  */
 internal class TrackpadInputSender(
     private val api: BackseatApi,
     private val host: String,
     private val port: Int,
     private val token: String,
+    private val socket: InputSocketClient,
     private val scope: CoroutineScope,
     private val onStatus: (String) -> Unit,
     private val onError: (String) -> Unit,
@@ -34,6 +46,10 @@ internal class TrackpadInputSender(
         data class Mouse(val dx: Int, val dy: Int) : Command
         data class Scroll(val dx: Int, val dy: Int) : Command
         data class Click(val right: Boolean, val state: Int) : Command
+        data class Zoom(val d: Int) : Command
+        data class Fling(val dx: Int, val dy: Int) : Command
+        data object Down : Command
+        data object Up : Command
     }
 
     private val lock = Any()
@@ -43,41 +59,112 @@ internal class TrackpadInputSender(
     private var mouseY = 0f
     private var scrollX = 0f
     private var scrollY = 0f
+    private var zoomAcc = 0f
     private var flushJob: Job? = null
     private var lastFlushAt = 0L
     private var queuedMotion = 0
+
+    /** 已调用 [mouseDown]、尚未调用 [mouseUp]。 */
+    private var dragActive = false
+
+    /** Mac 端可能仍处于按下状态（down 可能已经发出，但 up 还没确认发出）：重连后要补发 up。 */
+    private var releaseNeeded = false
+
+    /** 重连时已经替当前拖拽补发过 up，但手势层还没结束：此期间丢弃移动帧，等手势层调 [mouseUp]。 */
+    private var dragBroken = false
 
     @Volatile
     private var closed = false
 
     private val queue = Channel<Command>(Channel.UNLIMITED)
 
+    /** 当前是否可以用仅 WebSocket 支持的手势（长按拖拽 / 捏合缩放 / 惯性）。 */
+    val socketReady: Boolean
+        get() = !closed && socket.state.value is InputSocketState.Connected
+
+    private val monitor: Job = scope.launch {
+        socket.state.collect { state ->
+            if (state is InputSocketState.Connected) {
+                onSocketConnected()
+            } else if (state is InputSocketState.Disconnected) {
+                // 断开即丢弃尚未发出的缩放余量，避免重连后突然补放大/缩小。
+                synchronized(lock) { zoomAcc = 0f }
+            }
+        }
+    }
+
     private val worker: Job = scope.launch {
         for (command in queue) {
             if (closed) break
             try {
-                when (command) {
-                    is Command.Mouse -> {
-                        api.mouse(host, port, token, command.dx, command.dy)
-                        onStatus("移动指针")
-                    }
-                    is Command.Scroll -> {
-                        api.scroll(host, port, token, dx = command.dx, dy = command.dy)
-                        onStatus("滚动")
-                    }
-                    is Command.Click -> {
-                        api.click(host, port, token, right = command.right, state = command.state)
-                        onStatus(clickLabel(command))
-                    }
-                }
+                handle(command)
             } catch (e: CancellationException) {
                 // 离开界面 / scope 取消：不要吞掉取消，也不要报成网络错误。
                 throw e
             } catch (e: Exception) {
                 onError(e.message ?: "网络错误")
-            }
-            finally {
+            } finally {
                 onCommandDone(command)
+            }
+        }
+    }
+
+    private suspend fun handle(command: Command) {
+        when (command) {
+            is Command.Mouse -> {
+                if (isDragBroken()) return // 重连时已替本次拖拽补发 up：残余位移丢弃，直到手势层结束拖拽。
+                val sent = socketSend(InputSocketProtocol.mouse(command.dx, command.dy))
+                when {
+                    sent -> onStatus(if (isDragActive()) "拖拽中" else "移动指针")
+                    isDragActive() -> Unit // 拖拽中只走 WS；断线时不回退 HTTP，也不报错刷屏。
+                    else -> {
+                        api.mouse(host, port, token, command.dx, command.dy)
+                        onStatus("移动指针（HTTP 回退）")
+                    }
+                }
+            }
+
+            is Command.Scroll -> {
+                if (socketSend(InputSocketProtocol.scroll(command.dx, command.dy))) {
+                    onStatus("滚动")
+                } else {
+                    api.scroll(host, port, token, dx = command.dx, dy = command.dy)
+                    onStatus("滚动（HTTP 回退）")
+                }
+            }
+
+            is Command.Click -> {
+                val label = clickLabel(command)
+                if (socketSend(InputSocketProtocol.click(command.right, command.state))) {
+                    onStatus(label)
+                } else {
+                    api.click(host, port, token, right = command.right, state = command.state)
+                    onStatus("$label（HTTP 回退）")
+                }
+            }
+
+            is Command.Zoom -> {
+                // 仅 WebSocket：断开时直接丢弃，UI 已明示禁用。
+                if (socketSend(InputSocketProtocol.zoom(command.d))) onStatus("缩放")
+            }
+
+            is Command.Fling -> {
+                // 仅 WebSocket：HTTP 回退发送大段 fling 会变成一次性大滚动，没有平滑惯性。
+                if (socketSend(InputSocketProtocol.fling(command.dx, command.dy))) onStatus("惯性滚动")
+            }
+
+            Command.Down -> {
+                if (socketSend(InputSocketProtocol.DOWN)) {
+                    synchronized(lock) { dragBroken = false }
+                    onStatus("按住拖拽")
+                }
+            }
+
+            Command.Up -> {
+                if (socketSend(InputSocketProtocol.UP)) {
+                    synchronized(lock) { releaseNeeded = false }
+                    onStatus("结束拖拽")
+                }
             }
         }
     }
@@ -104,12 +191,21 @@ internal class TrackpadInputSender(
         }
     }
 
+    /** 累加一次捏合缩放量（已乘增益；>0 放大）。仅 WS 可用时才会真正发出。 */
+    fun zoomBy(amount: Float) {
+        if (amount == 0f || amount.isNaN() || amount.isInfinite()) return
+        synchronized(lock) {
+            if (closed) return
+            zoomAcc += amount
+            scheduleFlushLocked()
+        }
+    }
+
     /** 手势结束：立刻把还没到发送时刻的累积量取整入队。 */
     fun flushNow() {
         synchronized(lock) {
             if (closed) return
-            flushJob?.cancel()
-            flushJob = null
+            cancelFlushLocked()
             enqueueMotionLocked(force = true)
         }
     }
@@ -118,35 +214,124 @@ internal class TrackpadInputSender(
     fun click(right: Boolean, state: Int) {
         synchronized(lock) {
             if (closed) return
-            flushJob?.cancel()
-            flushJob = null
+            cancelFlushLocked()
             enqueueMotionLocked(force = true)
             queue.trySend(Command.Click(right = right, state = state.coerceIn(1, 3)))
         }
     }
 
-    /** 离开 Composable 时清理：取消未发送帧、worker 与队列，不阻塞 UI 线程。 */
-    fun close() {
+    /**
+     * 按住拖拽：先把未发出的移动/滚动入队，再发 `down`。
+     * 调用前应确认 [socketReady]（断开时 UI 禁用该手势）；即使这里连接刚好断开，也不会改走 HTTP。
+     */
+    fun mouseDown() {
         synchronized(lock) {
             if (closed) return
+            cancelFlushLocked()
+            enqueueMotionLocked(force = true)
+            dragActive = true
+            dragBroken = false
+            releaseNeeded = true
+            queue.trySend(Command.Down)
+        }
+    }
+
+    /**
+     * 松手：先把残余位移入队，再发 `up`。`up` 没发出去时会保持 [releaseNeeded]，
+     * 等 WebSocket 重连后自动补发，避免 Mac 左键卡在按下状态。
+     */
+    fun mouseUp() {
+        synchronized(lock) {
+            if (closed) return
+            dragActive = false
+            dragBroken = false
+            cancelFlushLocked()
+            enqueueMotionLocked(force = true)
+            queue.trySend(Command.Up)
+        }
+    }
+
+    /**
+     * 双指松开：先冲刷残余滚动，再发 `fling`（dx/dy 为惯性位移，服务端 clamp 到 ±3000）。
+     * 传 0,0 用于让 Mac 端结束本次滚动手势；仅 WS 可用时有效。
+     */
+    fun fling(dx: Int, dy: Int) {
+        synchronized(lock) {
+            if (closed) return
+            cancelFlushLocked()
+            enqueueMotionLocked(force = true)
+            queue.trySend(
+                Command.Fling(
+                    dx = dx.coerceIn(-InputSocketProtocol.MAX_DELTA, InputSocketProtocol.MAX_DELTA),
+                    dy = dy.coerceIn(-InputSocketProtocol.MAX_DELTA, InputSocketProtocol.MAX_DELTA),
+                ),
+            )
+        }
+    }
+
+    /** 离开 Composable 时清理：尽量补发 up，然后取消未发送帧、worker、监听与队列，不阻塞 UI 线程。 */
+    fun close() {
+        val shouldReleaseUp: Boolean
+        synchronized(lock) {
+            if (closed) return
+            shouldReleaseUp = dragActive || releaseNeeded || dragBroken
             closed = true
+            dragActive = false
+            dragBroken = false
             flushJob?.cancel()
             flushJob = null
             mouseX = 0f
             mouseY = 0f
             scrollX = 0f
             scrollY = 0f
+            zoomAcc = 0f
+        }
+        // 尽量让 Mac 端松手；真正的连接关闭由调用方随后执行 socket.close()。
+        if (shouldReleaseUp) {
+            try {
+                socket.send(InputSocketProtocol.UP)
+            } catch (_: Exception) {
+            }
         }
         queue.close()
         worker.cancel()
+        monitor.cancel()
+    }
+
+    private fun socketSend(text: String): Boolean = !closed && socket.send(text)
+    private fun isDragActive(): Boolean = synchronized(lock) { dragActive || dragBroken }
+
+    private fun isDragBroken(): Boolean = synchronized(lock) { dragBroken }
+
+    /** WebSocket 重连成功：若之前 down 过而 up 未送达，先补一个 up。 */
+    private fun onSocketConnected() {
+        synchronized(lock) {
+            if (closed) return
+            if (dragActive) dragBroken = true
+            if (releaseNeeded || dragActive || dragBroken) {
+                mouseX = 0f
+                mouseY = 0f
+                flushJob?.cancel()
+                flushJob = null
+                queue.trySend(Command.Up)
+            }
+        }
+    }
+
+    /** 必须在持有 lock 时调用。 */
+    private fun cancelFlushLocked() {
+        flushJob?.cancel()
+        flushJob = null
     }
 
     /** 必须在持有 lock 时调用。 */
     private fun scheduleFlushLocked() {
         if (flushJob?.isActive == true) return
         // 距上一帧已经够久就立即发这一帧（手势第一帧不额外等待），否则等够剩余间隔。
+        // WS 已连接时间隔更短（约 60fps）；HTTP 回退沿用原来的 33ms（约 30fps）。
         val now = SystemClock.uptimeMillis()
-        val wait = (FLUSH_INTERVAL_MS - (now - lastFlushAt)).coerceAtLeast(0L)
+        val interval = if (socketReady) SOCKET_FLUSH_INTERVAL_MS else HTTP_FLUSH_INTERVAL_MS
+        val wait = (interval - (now - lastFlushAt)).coerceAtLeast(0L)
         if (wait == 0L) {
             enqueueMotionLocked()
             return
@@ -181,16 +366,34 @@ internal class TrackpadInputSender(
             queuedMotion += 1
             queue.trySend(Command.Scroll(dx = sdx, dy = sdy))
         }
+        if (zoomAcc != 0f) {
+            if (!socketReady) {
+                // 缩放仅 WebSocket 可用：断开时丢弃累积量，避免重连后突然来一次大缩放。
+                zoomAcc = 0f
+            } else if (queuedMotion < MAX_QUEUED_MOTION || force) {
+                val z = zoomAcc.toInt()
+                    .coerceIn(-InputSocketProtocol.MAX_ZOOM, InputSocketProtocol.MAX_ZOOM)
+                if (z != 0) {
+                    zoomAcc -= z
+                    queuedMotion += 1
+                    queue.trySend(Command.Zoom(z))
+                } else if (abs(zoomAcc) >= 1f) {
+                    // 超过单帧上限的余量留在 zoomAcc，等下一帧继续发（实际很难达到）。
+                }
+            }
+        }
         lastFlushAt = SystemClock.uptimeMillis()
     }
 
     private fun hasPendingMotionLocked(): Boolean =
-        mouseX.toInt() != 0 || mouseY.toInt() != 0 || scrollX.toInt() != 0 || scrollY.toInt() != 0
+        mouseX.toInt() != 0 || mouseY.toInt() != 0 ||
+            scrollX.toInt() != 0 || scrollY.toInt() != 0 ||
+            (socketReady && zoomAcc.toInt() != 0)
 
     /** worker 每完成一条命令（成功或失败）后调用：移动帧腾出空位就继续发送累积量。 */
     private fun onCommandDone(command: Command) {
         synchronized(lock) {
-            if (command is Command.Mouse || command is Command.Scroll) {
+            if (command is Command.Mouse || command is Command.Scroll || command is Command.Zoom) {
                 queuedMotion = (queuedMotion - 1).coerceAtLeast(0)
             }
             if (closed) return
@@ -208,11 +411,12 @@ internal class TrackpadInputSender(
     }
 
     private companion object {
-        /**
-         * 两帧之间的最小间隔（约 30 fps）。HTTP 每个请求一条连接，比 WebSocket 慢；
-         * 33ms 一帧足以让指针跟手，同时把请求量压到几十次/秒以内。
-         */
-        const val FLUSH_INTERVAL_MS = 33L
+        /** WebSocket 每帧最小间隔（约 60fps）：常连接发送很快，贴近 iOS 的 12–16ms 节流。 */
+        const val SOCKET_FLUSH_INTERVAL_MS = 16L
+
+        /** HTTP 回退每帧最小间隔（约 30fps）：沿用 v1 的 33ms，避免每个请求都新建连接。 */
+        const val HTTP_FLUSH_INTERVAL_MS = 33L
+
         const val MAX_QUEUED_MOTION = 2
     }
 }

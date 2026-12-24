@@ -299,6 +299,28 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /// 上滑取消：丢弃这一轮，不把文字发到 Mac。
+    fun cancelTalk() {
+        if (!held) return
+        held = false
+        talkGeneration++
+        val session = voice
+        voice = null
+        _ui.update { it.copy(recording = false, status = "已取消", error = null) }
+        if (session != null) {
+            viewModelScope.launch {
+                try {
+                    val toldMac = session.cancelRound()
+                    if (!toldMac) {
+                        _ui.update { it.copy(error = "已取消，但没能通知 Mac 丢弃这一轮") }
+                    }
+                } catch (e: Exception) {
+                    _ui.update { it.copy(error = e.message ?: "取消失败") }
+                }
+            }
+        }
+    }
+
     fun sendKey(key: String) {
         val s = _ui.value
         val port = s.port.toIntOrNull() ?: return
@@ -368,6 +390,21 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                 }
             } catch (e: Exception) {
                 _ui.update { it.copy(error = e.message ?: "切换模式失败") }
+            }
+        }
+    }
+
+    /// 快捷短语：输入并回车发送。
+    fun sendPhrase(text: String) {
+        val s = _ui.value
+        val port = s.port.toIntOrNull() ?: return
+        if (s.token.isBlank() || text.isBlank()) return
+        viewModelScope.launch {
+            try {
+                api.prompt(s.host, port, s.token, text, submit = true)
+                _ui.update { it.copy(error = null, status = "已发送短语：$text") }
+            } catch (e: Exception) {
+                _ui.update { it.copy(error = e.message ?: "发送短语失败") }
             }
         }
     }

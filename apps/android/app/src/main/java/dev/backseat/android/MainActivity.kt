@@ -11,9 +11,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -65,7 +62,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -78,7 +74,15 @@ import dev.backseat.android.data.DiscoveredMac
 import dev.backseat.android.data.DiscoveryEvent
 import dev.backseat.android.data.MacDiscovery
 import dev.backseat.android.feature.approvals.ApprovalsSection
+import dev.backseat.android.feature.inbox.InboxPanel
+import dev.backseat.android.feature.keys.KeysSection
+import dev.backseat.android.feature.keys.MacInputSyncPanel
+import dev.backseat.android.feature.keys.PhraseSection
+import dev.backseat.android.feature.keys.rememberPhraseStore
+import dev.backseat.android.feature.mictest.MicTestScreen
 import dev.backseat.android.feature.target.TargetPickerDialog
+import dev.backseat.android.feature.talk.rememberTalkGestureState
+import dev.backseat.android.feature.talk.talkGesture
 import dev.backseat.android.feature.trackpad.TrackpadScreen
 import kotlinx.coroutines.flow.collect
 
@@ -100,6 +104,7 @@ private enum class MainTab(val label: String) {
     TALK("语音"),
     TRACKPAD("触控板"),
     APPROVALS("审批"),
+    INBOX("收件箱"),
     SETTINGS("设置"),
 }
 
@@ -328,6 +333,7 @@ private fun MainScreen(state: AppUiState, vm: BackseatViewModel) {
 
     var tab by rememberSaveable { mutableStateOf(MainTab.TALK) }
     var showTargetPicker by remember { mutableStateOf(false) }
+    var showMicTest by remember { mutableStateOf(false) }
     var currentTarget by remember { mutableStateOf("") }
     val port = state.port.toIntOrNull() ?: 8787
 
@@ -344,6 +350,34 @@ private fun MainScreen(state: AppUiState, vm: BackseatViewModel) {
             },
             onDismiss = { showTargetPicker = false },
         )
+    }
+
+    if (showMicTest) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                TopAppBar(
+                    title = { Text("麦克风测试", fontWeight = FontWeight.Bold) },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                    navigationIcon = {
+                        TextButton(onClick = { showMicTest = false }) { Text("返回") }
+                    },
+                )
+            },
+        ) { padding ->
+            MicTestScreen(
+                api = vm.api,
+                host = state.host,
+                port = port,
+                token = state.token,
+                hasPermission = hasMicPermission,
+                onRequestPermission = {
+                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                },
+                modifier = Modifier.padding(padding).fillMaxSize(),
+            )
+        }
+        return
     }
 
     Scaffold(
@@ -379,6 +413,7 @@ private fun MainScreen(state: AppUiState, vm: BackseatViewModel) {
                             },
                             currentTarget = currentTarget,
                             onPickTarget = { showTargetPicker = true },
+                            onShowMicTest = { showMicTest = true },
                         )
                     }
                 }
@@ -396,6 +431,7 @@ private fun MainScreen(state: AppUiState, vm: BackseatViewModel) {
                             },
                             currentTarget = currentTarget,
                             onPickTarget = { showTargetPicker = true },
+                            onShowMicTest = { showMicTest = true },
                         )
                     }
                     CompactTabBar(tab, state.pendingApprovals) { tab = it }
@@ -415,6 +451,7 @@ private fun MainTabContent(
     requestMicPermission: () -> Unit,
     currentTarget: String,
     onPickTarget: () -> Unit,
+    onShowMicTest: () -> Unit,
 ) {
     when (tab) {
         MainTab.TALK -> TalkTab(state, vm, hasMicPermission, requestMicPermission)
@@ -426,7 +463,15 @@ private fun MainTabContent(
             modifier = Modifier.fillMaxSize(),
         )
         MainTab.APPROVALS -> ApprovalsTab(state, vm)
-        MainTab.SETTINGS -> SettingsTab(state, vm, currentTarget, onPickTarget)
+        MainTab.INBOX -> InboxPanel(
+            api = vm.api,
+            host = state.host,
+            port = port,
+            token = state.token,
+            connected = state.connected,
+            modifier = Modifier.fillMaxSize(),
+        )
+        MainTab.SETTINGS -> SettingsTab(state, vm, currentTarget, onPickTarget, onShowMicTest)
     }
 }
 
@@ -504,6 +549,7 @@ private fun TalkTab(
     hasMicPermission: Boolean,
     requestMicPermission: () -> Unit,
 ) {
+    val phraseStore = rememberPhraseStore()
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -516,18 +562,15 @@ private fun TalkTab(
             ConnectionCard(state)
             Spacer(Modifier.height(16.dp))
 
+            val gesture = rememberTalkGestureState()
             val talkModifier = if (hasMicPermission) {
-                Modifier.pointerInput(Unit) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        vm.startTalk()
-                        try {
-                            waitForUpOrCancellation()
-                        } finally {
-                            vm.stopTalk()
-                        }
-                    }
-                }
+                Modifier.talkGesture(
+                    state = gesture,
+                    onStart = vm::startTalk,
+                    onEnd = { cancelled ->
+                        if (cancelled) vm.cancelTalk() else vm.stopTalk()
+                    },
+                )
             } else {
                 Modifier.clickable { requestMicPermission() }
             }
@@ -538,19 +581,27 @@ private fun TalkTab(
                     .height(220.dp)
                     .clip(RoundedCornerShape(32.dp))
                     .background(
-                        if (state.recording) Color(0xFFF7D58B)
+                        if (gesture.cancelArmed) Color(0xFFFFE0DD)
+                        else if (state.recording) Color(0xFFF7D58B)
                         else MaterialTheme.colorScheme.primaryContainer,
                     )
                     .then(talkModifier),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(if (state.recording) "松开结束" else "按住说话", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (gesture.cancelArmed) "松开取消"
+                        else if (state.recording) "松开结束"
+                        else "按住说话",
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
                     Spacer(Modifier.height(8.dp))
                     Text(
                         if (!hasMicPermission) "需要麦克风权限，点这里授权"
+                        else if (gesture.cancelArmed) "已上滑，松手取消这一轮"
                         else if (state.recording) "正在把手机声音传给 Mac…"
-                        else "手机当无线麦克风",
+                        else "手机当无线麦克风 · 上滑取消",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -590,38 +641,33 @@ private fun TalkTab(
             }
 
             Spacer(Modifier.height(18.dp))
-            Text("常用键", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                KeyButton("回车", Modifier.weight(1f)) { vm.sendKey("enter") }
-                KeyButton("退格", Modifier.weight(1f)) { vm.sendKey("backspace") }
-                KeyButton("Esc", Modifier.weight(1f)) { vm.sendKey("esc") }
-                KeyButton("Tab", Modifier.weight(1f)) { vm.sendKey("tab") }
-            }
+            KeysSection(
+                onKey = vm::sendKey,
+                onText = { text -> vm.sendPrompt(text) },
+                enabled = state.connected,
+                title = "按键",
+            )
 
-            Spacer(Modifier.height(20.dp))
-            Text("把文字输入 Mac", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(8.dp))
-            var prompt by rememberSaveable { mutableStateOf("") }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = prompt,
-                    onValueChange = { prompt = it },
-                    placeholder = { Text("输入或粘贴文字") },
-                    modifier = Modifier.weight(1f),
-                    maxLines = 3,
-                )
-                Button(
-                    onClick = {
-                        vm.sendPrompt(prompt)
-                        prompt = ""
-                    },
-                    enabled = prompt.isNotBlank(),
-                ) { Text("输入") }
-            }
+            Spacer(Modifier.height(12.dp))
+            PhraseSection(
+                store = phraseStore,
+                onPhrase = vm::sendPhrase,
+                enabled = state.connected,
+            )
+
+            Spacer(Modifier.height(12.dp))
+            MacInputSyncPanel(
+                api = vm.api,
+                host = state.host,
+                port = state.port.toIntOrNull() ?: 8787,
+                token = state.token,
+                enabled = state.connected,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
             Spacer(Modifier.height(24.dp))
             Text(
-                "原型版本：配对、状态、按住说话、常用键、文字输入。触控板、审批、离线收件箱等会继续补上。",
+                "配对、状态、按住说话、完整按键、快捷短语、Mac 输入框同步、触控板和审批均已接入；收件箱、麦克风测试在设置里。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -683,6 +729,7 @@ private fun SettingsTab(
     vm: BackseatViewModel,
     currentTarget: String,
     onPickTarget: () -> Unit,
+    onShowMicTest: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -728,6 +775,24 @@ private fun SettingsTab(
                         }
                         Switch(checked = state.remote, onCheckedChange = vm::setRemote)
                     }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Text("麦克风测试", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "检查手机输入电平、Mac 走的识别引擎和最近一轮耗时。注意：测试也会真的把结果输入 Mac。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onShowMicTest,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("打开麦克风测试") }
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -800,16 +865,5 @@ private fun ConnectionCard(state: AppUiState) {
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun KeyButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    FilledTonalButton(
-        onClick = onClick,
-        modifier = modifier.height(48.dp),
-        contentPadding = PaddingValues(horizontal = 4.dp),
-    ) {
-        Text(label, maxLines = 1)
     }
 }

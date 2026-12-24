@@ -7,20 +7,27 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,24 +38,32 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.backseat.android.data.BackseatApi
+import dev.backseat.android.data.InputSocketClient
+import dev.backseat.android.data.InputSocketProtocol
+import dev.backseat.android.data.InputSocketState
 
 /**
- * 触控板 feature（HTTP v1）：单指移动、轻点单击/连点双击、两指滚动、两指轻点右键，
- * 底部另有「左键 / 右键」大按钮兜底。
+ * 触控板 feature（v2：WebSocket 8788 低延迟通道 + HTTP 8787 回退）：
  *
- * 只依赖 [BackseatApi] 现有的 mouse / click / scroll；不持有、也不修改任何共享状态。
+ * - 单指移动指针、轻点单击 / 连点双击三击、两指轻点右键（WS 优先，断线 HTTP 回退）；
+ * - 两指滚动（自然滚动方向；WS 可用时松手带 fling 惯性；断线 HTTP 回退）；
+ * - 长按 0.45 秒后拖动 = 按住拖拽（down / mouse / up），断线时禁用并提示；
+ * - 两指捏合 = 缩放（zoom，张开放大），断线时禁用并提示；
+ * - 三指及以上不响应。
+ *
+ * 只依赖 [BackseatApi] 与新建的 [InputSocketClient]；不持有、也不修改任何共享状态。
+ * 进入界面时建立 WebSocket（端口 = 传入的 HTTP 端口 + 1，默认 8788），离开或切换连接时
+ * 在 DisposableEffect 里取消协程、关闭 WebSocket 并尽力补发 up。
  *
  * 建议把它放进高度有界的容器（例如 Scaffold 内容区 + fillMaxSize）；
  * 中间触控区用 weight 撑满剩余高度，最小 240dp。
- *
- * 已知限制：HTTP 接口没有按下/抬起事件，因此不提供按住拖拽与捏合缩放；
- * 三指及以上手势不响应；触控板只支持 1px≈1.5px 的固定指针灵敏度（还不读取设置）。
  */
 @Composable
 fun TrackpadScreen(
@@ -60,18 +75,23 @@ fun TrackpadScreen(
 ) {
     val scope = rememberCoroutineScope()
     val taps = remember { TapTracker() }
+    val inspection = LocalInspectionMode.current
 
-    // 连接参数变化时重置状态（旧 sender 会在 DisposableEffect 里被关闭）。
+    // 连接参数变化时重置状态（旧 sender/socket 会在 DisposableEffect 里被关闭）。
     var lastStatus by remember(api, host, port, token) { mutableStateOf("就绪") }
     var lastError by remember(api, host, port, token) { mutableStateOf<String?>(null) }
 
     val enabled = host.isNotBlank() && token.isNotBlank()
-    val sender = remember(api, host, port, token, scope) {
+    val socket = remember(host, port, token) {
+        InputSocketClient(host = host, httpPort = port, token = token)
+    }
+    val sender = remember(api, host, port, token, scope, socket) {
         TrackpadInputSender(
             api = api,
             host = host,
             port = port,
             token = token,
+            socket = socket,
             scope = scope,
             onStatus = { status ->
                 lastStatus = status
@@ -81,20 +101,34 @@ fun TrackpadScreen(
         )
     }
 
-    // 离开界面（或切换连接）时取消待发送帧、worker 与连接中的请求。
-    DisposableEffect(sender) {
+    val socketState by socket.state.collectAsState()
+    val wsReady = socketState is InputSocketState.Connected
+
+    // 进入界面时连接 WebSocket；离开界面（或切换连接）时取消待发送帧、worker 与 WebSocket。
+    // Preview 里不发起真实网络连接。
+    DisposableEffect(sender, socket) {
+        if (!inspection) socket.connect()
         onDispose {
             taps.reset()
             sender.close()
+            socket.close()
         }
     }
 
     val padShape = RoundedCornerShape(24.dp)
+    val socketText = remember(socketState, port, enabled) { socketStatusText(socketState, port, enabled) }
+    val socketColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant
+        socketState is InputSocketState.Connected -> MaterialTheme.colorScheme.primary
+        socketState is InputSocketState.Disconnected -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -107,18 +141,46 @@ fun TrackpadScreen(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "单指拖动移动指针 · 轻点单击 · 连点双击 · 双指滚动",
+                    text = "单指移动 · 轻点单击 · 长按拖拽 · 双指滚动/捏合 · 双指轻点右键",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             if (enabled) {
                 Text(
-                    text = "$host:$port",
+                    text = "$host:$port · ws:${InputSocketProtocol.socketPort(port)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 8.dp, bottom = 2.dp),
                 )
+            }
+        }
+
+        // WebSocket 连接状态：连接中 / 已连接 / 断开（HTTP 回退，拖拽与缩放禁用）/ 重连。
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(socketColor),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = socketText,
+                style = MaterialTheme.typography.bodySmall,
+                color = socketColor,
+                modifier = Modifier.weight(1f),
+            )
+            if (enabled && socketState is InputSocketState.Disconnected) {
+                TextButton(
+                    onClick = { socket.connect() },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                ) {
+                    Text("立即重连", style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
 
@@ -156,7 +218,7 @@ fun TrackpadScreen(
                 }
             }
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier.padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -170,12 +232,24 @@ fun TrackpadScreen(
                     },
                 )
                 Text(
-                    text = "单指移动指针，轻点单击\n两指滑动滚动，两指轻点右键",
+                    text = when {
+                        !enabled -> "先配对并连接 Mac，再使用触控板"
+                        wsReady -> "单指移动指针，轻点单击\n按住 0.45 秒后拖动 = 拖拽\n两指滑动滚动，捏合缩放\n两指轻点 = 右键"
+                        else -> "单指移动 / 单击、双指滚动、双指轻点右键\n当前走 HTTP 回退（延迟略高）"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                     lineHeight = 22.sp,
                 )
+                if (enabled && !wsReady) {
+                    Text(
+                        text = "按住拖拽 / 捏合缩放 / 惯性：等待 WebSocket 连接后可用",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
 
@@ -228,10 +302,32 @@ fun TrackpadScreen(
         }
 
         Text(
-            text = "限制：HTTP 接口没有按下/抬起事件，暂不支持按住拖拽与捏合缩放；三指及以上不响应。",
+            text = "手势：长按 0.45 秒后移动 = 拖拽；两指滑动 = 滚动（WS 下松手带惯性）；" +
+                "两指捏合 = 缩放（张开放大）；双指轻点 = 右键。三指及以上不响应。" +
+                "WebSocket 断开时自动回退 HTTP（仅移动 / 滚动 / 点击），拖拽、缩放、惯性禁用。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/** 把 WebSocket 连接状态转成给用户看的一行说明。 */
+private fun socketStatusText(state: InputSocketState, httpPort: Int, enabled: Boolean): String {
+    if (!enabled) return "未连接 Mac · WebSocket 不可用"
+    return when (state) {
+        InputSocketState.Idle -> "WebSocket 尚未连接（端口 ${InputSocketProtocol.socketPort(httpPort)}）"
+        InputSocketState.Connecting -> "WebSocket 连接中…（端口 ${InputSocketProtocol.socketPort(httpPort)}）"
+        is InputSocketState.Connected -> "WebSocket 已连接（端口 ${state.socketPort}）· 低延迟通道，拖拽/缩放/惯性可用"
+        is InputSocketState.Disconnected -> {
+            val reason = state.reason?.let { "：$it" }.orEmpty()
+            val retry = if (state.retryInMs > 0L) {
+                "，约 ${((state.retryInMs + 999L) / 1000L).coerceAtLeast(1L)} 秒后自动重连"
+            } else {
+                ""
+            }
+            "WebSocket 未连接$reason$retry · HTTP 回退中，拖拽/缩放/惯性暂不可用"
+        }
+        InputSocketState.Closed -> "WebSocket 已关闭 · HTTP 回退中，拖拽/缩放/惯性暂不可用"
     }
 }
 
