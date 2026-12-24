@@ -50,7 +50,14 @@ do {
 } catch {
     MainActor.assumeIsolated { fail(portNote) }
 }
-server.start { DispatchQueue.main.async { MainActor.assumeIsolated { fail(portNote) } } }
+server.start {
+    DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+            fail(portNote)
+            return
+        }
+    }
+}
 inputSocket.start()
 SubmitWatch.start { bridge.inputSubmitted() }
 bridge.log("backseat 已启动，端口 \(port)。等手表连接…")

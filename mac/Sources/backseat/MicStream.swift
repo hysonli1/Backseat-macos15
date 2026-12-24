@@ -12,7 +12,10 @@ final class MicStream: @unchecked Sendable {
         let holdKey: String
     }
     /// 没有配置时自动识别的输入法
-    static let knownIMEs = [VoiceIME(sourceID: "com.bytedance.inputmethod.doubaoime.pinyin", holdKey: "fn")]
+    static let knownIMEs = [
+        VoiceIME(sourceID: "com.bytedance.inputmethod.doubaoime.pinyin", holdKey: "fn"),
+        VoiceIME(sourceID: "com.tencent.inputmethod.wetype.pinyin", holdKey: "fn"),
+    ]
     /// 实际使用的语音输入法：config.json 的 voiceIME 优先，否则取第一个已安装的
     static var voiceIME: VoiceIME? = knownIMEs.first { inputSource($0.sourceID) != nil }
 

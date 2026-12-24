@@ -6,6 +6,9 @@
 
 [![26 秒看懂 Backseat：按住说话、抬手审批、手机触控板](docs/demo.gif)](docs/demo.mp4)
 
+> **macOS 15 适配分支（本仓库）**
+> 基于上游 v1.0.6。原版 Mac 端要求 macOS 26（使用了 `SpeechAnalyzer`）；本分支将最低系统降到 **macOS 15**，改用 `SFSpeechRecognizer`，并支持**微信输入法**语音输入。改动、编译方法和已知问题见下方「macOS 15 适配说明」。
+
 ## 直接下载
 
 <p align="center">
@@ -68,9 +71,9 @@ iPhone / Apple Watch ──局域网──► Mac 上的 Backseat ──► 键�
 
 ## 需要什么
 
-- Mac：macOS 26 或更新。
+- Mac：macOS 15 或更新（本适配分支；上游原版要求 macOS 26）。
 - iPhone（iOS 18+）和 / 或 Apple Watch（watchOS 11+），和 Mac 在同一个局域网。
-- 想要边说边上屏：Mac 上装[豆包输入法](https://shurufa.doubao.com/)。不装也能用，会改用系统自带的识别（说完整段上屏）。
+- 想要边说边上屏：Mac 上装[微信输入法](https://z.weixin.qq.com/)或[豆包输入法](https://shurufa.doubao.com/)。不装也能用，会改用系统自带的识别（说完整段上屏）。
 - 不想编译的话：手机和手表 App 已上架 App Store，Mac 端有现成的安装包，见下面的「安装」。
 
 ## 安装
@@ -135,8 +138,8 @@ bash scripts/setup.sh
 
 | 方式 | 条件 | 效果 |
 |---|---|---|
-| **语音输入法**（推荐） | Mac 上装了豆包输入法 | 边说边上屏，识别质量由输入法决定 |
-| Mac 内置识别 | 没装豆包输入法，或没装虚拟声卡 | 说完后整段转成文字粘贴，目前只识别中文 |
+| **语音输入法**（推荐） | Mac 上装了微信输入法或豆包输入法 | 边说边上屏，识别质量由输入法决定 |
+| Mac 内置识别 | 没装语音输入法，或没装虚拟声卡 | 说完后整段转成文字粘贴，目前只识别中文 |
 
 用语音输入法时，说话期间 Backseat 做三件事：把手机 / 手表传来的声音播给虚拟声卡「Backseat Mic」，把系统默认麦克风临时切到它，同时替你按住输入法的语音快捷键。说完自动把默认麦克风还原。你坐在电脑前直接用语音输入时，输入法听的还是原来的麦克风。
 
@@ -148,7 +151,7 @@ bash scripts/setup.sh
 
 > 为什么要装一块虚拟声卡：macOS 可以不装驱动造一个虚拟麦克风，但系统不让它当默认麦克风，而且从它收音的程序自己要有「系统音频录制」权限。豆包输入法没有声明这个权限，读到的全是静音。所以需要一块真正的声卡。已经装了 [BlackHole](https://github.com/ExistentialAudio/BlackHole) 的话，没有 Backseat Mic 时会改用它。
 
-**换成别的语音输入法**（比如微信输入法；只实测过豆包）：在 `~/.backseat/config.json` 里加上输入源 ID 和它的长按快捷键，然后重启 Backseat。
+**换成别的语音输入法**：本分支已内置豆包和微信输入法；在 `~/.backseat/config.json` 里也可以显式指定输入源 ID 和它的长按快捷键，然后重启 Backseat。
 
 ```json
 {"token": "…", "port": 8787, "voiceIME": {"source": "输入源 ID", "holdKey": "fn"}}
@@ -244,6 +247,39 @@ Backseat 只在局域网里工作，不经过任何服务器。人在外面想�
 - 虚拟声卡：删除 `/Library/Audio/Plug-Ins/HAL/BackseatMic.driver`，再执行 `sudo killall coreaudiod`。
 - 配置：删除 `~/.backseat`。
 - hooks：删除 `~/.claude/settings.json` 里命令为 `~/.backseat/hook.sh …` 的条目。不删也行：Backseat 没在运行时，这些 hook 会立即静默退出。
+
+## macOS 15 适配说明
+
+本分支基于 `wxkingstar/Backseat` v1.0.6，只改 Mac 端：
+
+- `mac/Package.swift`：部署目标由 macOS 26 改为 macOS 15。
+- `mac/Sources/backseat/Transcriber.swift`：用 `SFSpeechRecognizer` / `SFSpeechURLRecognitionRequest` 替换 macOS 26 才有的 `SpeechAnalyzer` / `SpeechTranscriber`；优先本地识别，失败时回退在线识别。
+- `mac/Sources/backseat/main.swift`：补上显式 `return`，兼容 Swift 6.1 / 6.2 的闭包类型推断。
+- `mac/Sources/backseat/MicStream.swift`：内置输入法列表增加微信输入法。
+- `scripts/build-app.sh`：`Info.plist` 的 `LSMinimumSystemVersion` 改为 `15.0`。
+
+编译 App：
+
+```bash
+cd Backseat-macos15
+bash scripts/build-app.sh      # 产物在 build/Backseat.app
+```
+
+完整安装（App + Backseat Mic 虚拟声卡）仍可使用 `bash scripts/install.sh`。编译需要 Xcode 命令行工具。
+
+语音输入法默认按 `MicStream.knownIMEs` 自动识别；也可以写配置：
+
+```json
+{"voiceIME": {"source": "com.tencent.inputmethod.wetype.pinyin", "holdKey": "fn"}}
+```
+
+微信输入法这边需要：麦克风选「自动检测 / 跟随系统」，语音用「按住说话」，长按键为 `fn`（与 Backseat 默认一致）。
+
+注意：
+
+- 微信输入法安装后，macOS 的输入法菜单和可信输入源列表可能要到**注销重登 / 重启**后才刷新；未刷新时微信的全局 Fn 语音只能把结果放进剪贴板。
+- 如果重启后 Backseat Mic 存在、但语音总是识别不出结果，排查时先确认系统默认输入确实切到了 `Backseat Mic`；若输入端是静音，可执行 `sudo killall coreaudiod` 后退出并重开 Backseat（本机黑苹果上遇到过虚拟声卡回环静音，重启音频服务后恢复）。
+- 关闭 AMFI 的黑苹果可能不弹「语音识别 / 麦克风 / 辅助功能」授权框，需要手动在「隐私与安全性」里补授权；这只影响本机环境，与 App 代码无关。
 
 ## 开发
 
