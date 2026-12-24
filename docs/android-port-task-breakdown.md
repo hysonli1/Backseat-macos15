@@ -16,9 +16,16 @@
 - 文字输入：把文本发送到 Mac 当前输入框（`/api/prompt`）。
 - 已编译出 debug APK：`apps/android/app/build/outputs/apk/debug/app-debug.apk`。
 
+### 真机验证（2026-12-24，Xiaomi 23078RKD5C / Android 16 / API 36）
+
+- 安装成功；小米需在开发者选项打开 **USB 安装**，并确认 `USB 安装管理` 的“已禁止…”列表里没有 Backseat。
+- 用已有 token 连接 `192.168.8.47:8787` 成功，主页正确显示 Mac 前台 App。
+- **按住说话验证通过**：手机麦克风采集 → 16 kHz PCM 分片 → Mac 微信输入法，在 TextEdit 中识别出“语音测试：请把这段话变成文字，这是安卓手机语音”。
+- 回车、退格按键在 Mac TextEdit 生效；`/api/prompt` 把手机输入的 `hello android` 输入到 TextEdit。
+- 4 位配对码流程尚未在真机走一遍（原型测试走“已有 token”）；mDNS 发现还没做。
+
 ### 尚未开始 / 下一步
 
-- 小米手机首次安装需要用户在“开发者选项”里打开 **USB 安装** 和 **USB 调试（安全设置）**；否则 `adb install` 会报 `INSTALL_FAILED_USER_RESTRICTED`，adb 输入也会报 `INJECT_EVENTS`。
 - 平板自适应布局、触控板、审批卡片、目标 App、离线收件箱、极简语音模式、后台/通知、设置页等都还没做。
 - 当前代码还是原型结构（4 个 Kotlin 文件），后续并行开发前先做一次小的目录/接口整理。
 
@@ -206,9 +213,9 @@ apps/android/app/src/main/java/dev/backseat/android/
 ## 5. 原型验收与下一步（先交付）
 
 - [x] 工程可构建（debug APK）。
-- [ ] 安装到小米手机（等待机主打开“USB 安装”）。
-- [ ] 手机配对 Mac，主页显示“已连接 Mac”。
-- [ ] 长按说话并松手，Mac 微信输入法能出字。
-- [ ] 常用键在 Mac 生效。
-- [ ] 文字输入在 Mac 当前输入框生效。
+- [x] 安装到小米手机（开发者选项 USB 安装 / USB 调试安全设置）。
+- [x] 手机连接 Mac，主页显示“已连接 Mac”。（测试走“已有 token”；4 位配对码待验证）
+- [x] 长按说话并松手，Mac 微信输入法能出字。
+- [x] 常用键在 Mac 生效。
+- [x] 文字输入在 Mac 当前输入框生效。
 - [ ] 平板/手机截图矩阵（后续响应式阶段）。

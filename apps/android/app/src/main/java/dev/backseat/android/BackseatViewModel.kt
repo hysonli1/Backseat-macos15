@@ -58,7 +58,6 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                 host = host,
                 port = port,
                 token = token,
-                status = "正在连接…",
             )
         }
     }

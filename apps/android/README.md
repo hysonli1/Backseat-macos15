@@ -53,6 +53,8 @@ adb shell getprop ro.build.version.release
 - 常用键：回车、退格、Esc、Tab（`/api/key`）
 - 文字输入：`/api/prompt`
 
+2026-12-24 已在 Xiaomi 23078RKD5C（Android 16）真机验证：通过已有 token 连接 Mac，按住说话由 Mac 微信输入法成功插入文字，回车/退格和 `/api/prompt` 文字输入生效。4 位配对码路径尚未真机验证。
+
 ## 还没有做
 
 - mDNS 发现、完善的重连与长轮询
