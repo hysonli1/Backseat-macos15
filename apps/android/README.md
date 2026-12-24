@@ -73,7 +73,7 @@ adb shell getprop ro.build.version.release
 - 默认进入极致语音模式并记住上次选择（对齐 iOS `voiceMode`）；审批 pending 时在语音页/任意非审批 tab 自动弹出底部审批卡（拒绝/允许/交回电脑）
 - 审批通知深链：点击通知打开审批 tab（EXTRA_OPEN_TAB / EXTRA_APPROVAL_ID，onCreate/onNewIntent）
 - 自适应应用图标：珊瑚橙底 + 白色麦克风
-- 手机单页内嵌触控板（`TrackpadScreen` 新增 `embedded/onExpand/showHeader` 可选参数）、全屏触控板子页、iOS 风格 4×3 浮动「所有按键」面板（长按键盘键弹出完整按键表，保留 Android 额外快捷键）、快捷短语编辑对话框
+- 手机单页内嵌触控板（`TrackpadScreen` 新增 `embedded/onExpand/showHeader` 可选参数）、全屏触控板子页、iOS 风格 6×3 浮动「所有按键」面板（左侧 iOS 12 键 + 右侧 Android 额外 6 键；长按键盘键仍可打开完整 22 键表）、快捷短语编辑对话框
 - 手机烟雾测试 `--walk-tabs` 适配单页子页，并支持图标 content-desc 与首次 tap 重试
 
 2026-12-24 已在 Xiaomi 23078RKD5C（Android 16）真机验证：token 与 4 位配对码连接、mDNS 发现、按住说话由 Mac 微信输入法成功插入文字、上滑取消、WebSocket 触控板移动、审批拒绝真实 hook、浅/深色主题切换、说话期间前台服务通知、审批高优先级通知、快速点按无崩溃、极致语音模式（发送/取消/返回）、手机横屏 MEDIUM 侧栏与模拟宽屏双栏、手机 iOS 风格单页（内嵌触控板/子页/所有按键/短语/上滑取消/审批弹层/深链/旋转/深浅色）等已通过；其余见任务拆解。

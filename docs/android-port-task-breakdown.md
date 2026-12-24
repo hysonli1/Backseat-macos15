@@ -328,3 +328,15 @@ apps/android/app/src/main/java/dev/backseat/android/
 - **细节**：紧凑键高 56→52dp；浮动面板 224→208dp、键 48→44dp；esc/空格用更清楚的文本；`.combinedClickable` 需要 `@OptIn(ExperimentalFoundationApi::class)`；键盘键用 `combinedClickable` + `DropdownMenu`，面板保持打开、点外面收起。第一次 tap 偶发丢失仍存在（第二次生效）。
 - **验证**：手机（Xiaomi 23078RKD5C / Android 16 / 深色）新截图 `/private/tmp/phone-final-home.png`（大触控板、无底部空白）、`/private/tmp/phone-final-allkeys.png`（4×3 浮动面板）；长按弹完整键盘验证；`./gradlew :app:testDebugUnitTest` 70 用例通过；`android-smoke.sh --skip-install --walk-tabs` 通过（子页/全屏触控板正常）。
 - **注**：为让触摸板占满，手机单页去掉了内嵌左右键/最近操作；需要左右键可点「全屏」进入全屏触控板。平板/宽屏布局未动。
+
+
+### 第十二波 所有按键：18 键放回展开面板（6×3 均衡布局）
+
+- **用户反馈**：之前添加的额外按键也可以合适地加回来，不必删除/藏到长按里。
+- **新布局**：浮动面板改为 **6 列 × 3 行**，共 18 键：
+  - 左侧 4 列仍严格是 iOS 的 12 键（回车/esc/tab/空格、↑↓←→、。1 2 3）；
+  - 中间 1dp 竖分隔线；
+  - 右侧 2 列放 Android 额外 6 键，三行与左侧对齐：第 1 行 `⇧⇥ / ⌃C`，第 2 行 `⌘A / ⌘C`，第 3 行 `4 / ⌘V`；不再出现只有 2 键的孤立尾行。
+  - 面板宽度随屏宽自适应：`(screenWidth - 48dp).coerceIn(296dp, 340dp)`，按 6 等分计算键宽；手机当前宽度约 340dp。
+- **长按完整键盘表仍保留**（22 键底部表），作为可选入口；不是唯一入口。
+- **验证**：真机安装并展开（当前为浅色主题，用户切换了外观）：截图 `/private/tmp/phone-allkeys-6x3.png` 显示 6×3 面板、左侧 iOS 12 键 + 右侧 6 额外键、分隔线；18 个 text 节点全部在 UI 树中。单元测试 70 通过；手机 smoke `--skip-install --walk-tabs` 通过。

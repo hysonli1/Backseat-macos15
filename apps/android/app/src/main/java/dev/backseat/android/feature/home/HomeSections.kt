@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import dev.backseat.android.AppUiState
 import dev.backseat.android.feature.keys.AllKeysPanel
@@ -257,13 +258,21 @@ internal fun HomePhraseCard(
  * 对齐 iOS：
  * - 这一行是 5 个键：逗号、⌘回车、换行、退格、键盘图标（所有按键）；展开时最后一键变成橙色填充；
  * - 点击最后一键，弹出浮动的 4 列网格（不是全高 bottom sheet），没有标题/分组，点外面或再点一次收起；
- * - 面板严格对齐 iOS 的 12 个隐藏键（回车/esc/tab/空格、方向、句号、1/2/3），保持 4×3 的紧凑比例；
- * - Android 额外的 6 个键收进「长按键盘键打开的完整按键表」，不在主展开面板里堆出多余行。
+ * - 面板 6 列 × 3 行：左侧 4 列保持 iOS 的 12 个隐藏键（回车/esc/tab/空格、方向、句号、1/2/3）；
+ * - 竖分隔线右侧 2 列放 Android 额外 6 键（⇧Tab、⌃C、⌘A、⌘C、4、⌘V），18 键三行对齐、无孤立尾行；
+ * - 长按键盘键仍可打开完整 22 键表。
  */
 private val IOS_FLOATING_KEYS = listOf(
     KeyKind.ENTER, KeyKind.ESC, KeyKind.TAB, KeyKind.SPACE,
     KeyKind.UP, KeyKind.DOWN, KeyKind.LEFT, KeyKind.RIGHT,
     KeyKind.PERIOD, KeyKind.ONE, KeyKind.TWO, KeyKind.THREE,
+)
+
+/** Android 额外 6 键：放在 iOS 12 键右边两列，3 行对齐，不产生孤立尾行。 */
+private val ANDROID_EXTRA_KEYS = listOf(
+    KeyKind.SHIFT_TAB, KeyKind.CTRL_C,
+    KeyKind.CMD_A, KeyKind.CMD_C,
+    KeyKind.FOUR, KeyKind.CMD_V,
 )
 
 private val QUICK_KEYS_WITH_MORE = listOf(
@@ -364,28 +373,54 @@ private fun CompactAllKeysGrid(
     onText: (String) -> Unit,
 ) {
     val colors = MaterialTheme.backseatColors
-    val rows = IOS_FLOATING_KEYS.chunked(4)
-    Column(
+    // 随屏宽自适应：手机约 340dp；窄屏收缩，最少 296dp（每键约 41dp，仍可点）。
+    val panelWidth = (LocalConfiguration.current.screenWidthDp - 48).coerceIn(296, 340).dp
+    val cellWidth = (panelWidth - 49.dp) / 6f
+    val rowHeight = 44.dp
+    val gridHeight = rowHeight * 3 + 6.dp * 2
+    Row(
         modifier = Modifier
-            .width(208.dp)
+            .width(panelWidth)
             .padding(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.Top,
     ) {
-        rows.forEach { keys ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                keys.forEach { kind ->
-                    CompactKeyCap(
-                        kind = kind,
-                        enabled = enabled,
-                        onClick = { kind.action.dispatch(onKey = onKey, onText = onText) },
-                        modifier = Modifier.weight(1f),
-                        height = 44.dp,
-                    )
+        // 左 4 列：iOS 原生 4×3。
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            IOS_FLOATING_KEYS.chunked(4).forEach { keys ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    keys.forEach { kind ->
+                        CompactKeyCap(
+                            kind = kind,
+                            enabled = enabled,
+                            onClick = { kind.action.dispatch(onKey = onKey, onText = onText) },
+                            modifier = Modifier.width(cellWidth),
+                            height = rowHeight,
+                        )
+                    }
                 }
-                repeat(4 - keys.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(gridHeight)
+                .background(colors.line),
+        )
+        // 右 2 列：Android 额外 6 键，与左侧三行对齐。
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            ANDROID_EXTRA_KEYS.chunked(2).forEach { keys ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    keys.forEach { kind ->
+                        CompactKeyCap(
+                            kind = kind,
+                            enabled = enabled,
+                            onClick = { kind.action.dispatch(onKey = onKey, onText = onText) },
+                            modifier = Modifier.width(cellWidth),
+                            height = rowHeight,
+                        )
+                    }
+                }
             }
         }
     }
