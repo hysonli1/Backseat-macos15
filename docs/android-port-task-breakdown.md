@@ -317,3 +317,14 @@ apps/android/app/src/main/java/dev/backseat/android/
 - [x] 常用键在 Mac 生效。
 - [x] 文字输入在 Mac 当前输入框生效。
 - [ ] 平板/手机截图矩阵（后续响应式阶段）。
+
+
+### 第十一波 手机主屏自适应与审美调整（2026-12-25 01:25）
+
+- **用户反馈**：拉伸宽高能否自适应；当前 UI 审美不好；展开功能键排版别扭；触摸板太小且有一大块空白。
+- **主屏改为自适应**：`CompactHomeContent` 不再用固定 `EMBEDDED_TRACKPAD_HEIGHT=364dp` 和 `verticalScroll`；header/状态/短语固定，`TrackpadScreen` 用 `Modifier.weight(1f)` 占满剩余高度，常用键、说话条固定在底部；屏幕变高时触摸板同步变高，不再留空白。移除了空短语时下方的「添加快捷短语」胶囊（改从设置里的快捷短语进入，iOS 也没有这一行）。
+- **内嵌触控板简化**：`TrackpadScreen(embedded=true)` 去掉「最近操作」、左右键大按钮和手势说明；只保留标题行 + 整个触控区，风格对齐 iOS 卡片。全屏触控板的左右键/最近操作/设置说明全部保留。触控区 min height 从 180dp 降到 120dp，极端高度下自适应。
+- **所有按键展开态（修正方案 B）**：4×3 浮动面板不再硬塞 Android 额外 6 键（上一版分隔线+两行导致最后一行只有 2 键、整体 5 行，用户反馈别扭）。现在浮动面板严格 4×3 的 iOS 12 键（回车/esc/⇥/空格、方向、句号、1/2/3），截图 `/private/tmp/phone-final-allkeys.png`；Android 额外 6 键（Shift+Tab、⌘A/C/V、⌃C、4）通过**长按键盘键**打开完整 `AllKeysPanel` 底部表，真机长按验证出现「常用/编辑/方向/数字」完整 22 键。
+- **细节**：紧凑键高 56→52dp；浮动面板 224→208dp、键 48→44dp；esc/空格用更清楚的文本；`.combinedClickable` 需要 `@OptIn(ExperimentalFoundationApi::class)`；键盘键用 `combinedClickable` + `DropdownMenu`，面板保持打开、点外面收起。第一次 tap 偶发丢失仍存在（第二次生效）。
+- **验证**：手机（Xiaomi 23078RKD5C / Android 16 / 深色）新截图 `/private/tmp/phone-final-home.png`（大触控板、无底部空白）、`/private/tmp/phone-final-allkeys.png`（4×3 浮动面板）；长按弹完整键盘验证；`./gradlew :app:testDebugUnitTest` 70 用例通过；`android-smoke.sh --skip-install --walk-tabs` 通过（子页/全屏触控板正常）。
+- **注**：为让触摸板占满，手机单页去掉了内嵌左右键/最近操作；需要左右键可点「全屏」进入全屏触控板。平板/宽屏布局未动。

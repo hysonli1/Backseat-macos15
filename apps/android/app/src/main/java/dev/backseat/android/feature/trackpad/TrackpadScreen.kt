@@ -293,7 +293,7 @@ fun TrackpadScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .heightIn(min = if (embedded) 180.dp else 240.dp)
+                .heightIn(min = if (embedded) 120.dp else 240.dp)
                 .clip(padShape)
                 .background(if (embedded) colors.pad else MaterialTheme.colorScheme.surface)
                 .border(
@@ -379,23 +379,23 @@ fun TrackpadScreen(
             }
         }
 
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = if (enabled) "最近操作：$lastStatus" else "未连接 Mac，无法操作",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            lastError?.let { message ->
+        if (!embedded) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 Text(
-                    text = "操作失败：$message",
+                    text = if (enabled) "最近操作：$lastStatus" else "未连接 Mac，无法操作",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            }
-            if (!embedded) {
+                lastError?.let { message ->
+                    Text(
+                        text = "操作失败：$message",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 Text(
                     text = "当前设置：鼠标灵敏度 ${formatSensitivity(settingsState.mouseSensitivity)}× · " +
                         "滚动灵敏度 ${formatSensitivity(settingsState.scrollSensitivity)}× · " +
@@ -404,48 +404,46 @@ fun TrackpadScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(if (embedded) 8.dp else 12.dp),
-        ) {
-            FilledTonalButton(
-                onClick = {
-                    val state = taps.next(SystemClock.uptimeMillis())
-                    sender.click(right = false, state = state)
-                    if (latestSettings.hapticEnabled) onHaptic(TrackpadHaptic.TAP)
-                },
-                enabled = enabled,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(if (embedded) 44.dp else 60.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text = "左键",
-                    fontSize = if (embedded) 15.sp else 17.sp,
-                    fontWeight = FontWeight.Medium,
-                )
+                FilledTonalButton(
+                    onClick = {
+                        val state = taps.next(SystemClock.uptimeMillis())
+                        sender.click(right = false, state = state)
+                        if (latestSettings.hapticEnabled) onHaptic(TrackpadHaptic.TAP)
+                    },
+                    enabled = enabled,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(60.dp),
+                ) {
+                    Text(
+                        text = "左键",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        taps.reset()
+                        sender.click(right = true, state = 1)
+                        if (latestSettings.hapticEnabled) onHaptic(TrackpadHaptic.TAP)
+                    },
+                    enabled = enabled,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(60.dp),
+                ) {
+                    Text(
+                        text = "右键",
+                        fontSize = 17.sp,
+                    )
+                }
             }
-            OutlinedButton(
-                onClick = {
-                    taps.reset()
-                    sender.click(right = true, state = 1)
-                    if (latestSettings.hapticEnabled) onHaptic(TrackpadHaptic.TAP)
-                },
-                enabled = enabled,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(if (embedded) 44.dp else 60.dp),
-            ) {
-                Text(
-                    text = "右键",
-                    fontSize = if (embedded) 15.sp else 17.sp,
-                )
-            }
-        }
 
-        if (!embedded) {
             Text(
                 text = "手势：长按 0.45 秒后移动 = 拖拽；两指滑动 = 滚动（WS 下松手带惯性）；" +
                     "两指捏合 = 缩放（张开放大）；双指轻点 = 右键；三指 / 四指轻扫按上方设置触发（默认三指切换桌面，四指关闭）。" +
@@ -453,6 +451,15 @@ fun TrackpadScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        } else {
+            // 嵌入主屏时对齐 iOS：卡片里只留标题 + 整块触控区；左右键/最近操作在全屏触控板里。
+            lastError?.takeIf { it.isNotBlank() }?.let { message ->
+                Text(
+                    text = "操作失败：$message",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         }
     }
 }

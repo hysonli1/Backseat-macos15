@@ -47,9 +47,6 @@ enum class CompactHomePage {
     TRACKPAD,
 }
 
-/** 主屏内嵌触控板卡片的高度：宿主显式给有界高度，内嵌触控区才能用 weight 撑满剩余空间。 */
-private val EMBEDDED_TRACKPAD_HEIGHT = 364.dp
-
 /**
  * iOS 风格的 compact 单页（对齐 `apps/Phone/MainView.swift` 的 mainLayer）：
  *
@@ -147,12 +144,11 @@ internal fun CompactHomeContent(
                 .imePadding()
                 .navigationBarsPadding(),
         ) {
-            // 可滚动内容：header → 状态 → 触控板 → 短语 → 常用键。
+            // 自适应剩余高度：header → 状态 → 触控板（weight 撑满）→ 短语 → 常用键。
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp),
             ) {
                 Spacer(Modifier.height(8.dp))
@@ -186,7 +182,7 @@ internal fun CompactHomeContent(
                     token = state.token,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(EMBEDDED_TRACKPAD_HEIGHT),
+                        .weight(1f),
                     embedded = true,
                     onExpand = { onNavigate(CompactHomePage.TRACKPAD) },
                 )
@@ -201,26 +197,16 @@ internal fun CompactHomeContent(
                     )
                 }
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
                 HomeKeysSection(
                     enabled = state.connected,
                     onKey = onSendKey,
                     onText = onSendText,
                 )
-                if (phrases.isEmpty()) {
-                    // 对齐 iOS：没有短语时隐藏短语区，触控板更宽松；但保留一个轻量添加入口，
-                    // 否则 Android 上没有可发现的地方第一次配置短语（设置页里没有短语管理）。
-                    Spacer(Modifier.height(8.dp))
-                    HomeActionChip(
-                        text = "添加快捷短语",
-                        badge = 0,
-                        onClick = { showPhraseEditor = true },
-                    )
-                }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(8.dp))
             }
 
-            // 固定的底部紧凑说话条：不随内容滚动，在导航栏 / IME 之上。
+            // 固定的底部紧凑说话条；上方内容自适应剩余高度。
             HomeTalkBar(
                 state = state,
                 hasMicPermission = hasMicPermission,
