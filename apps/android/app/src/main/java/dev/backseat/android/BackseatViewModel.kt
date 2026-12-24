@@ -1,0 +1,333 @@
+package dev.backseat.android
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+enum class AppScreen { PAIR, MAIN }
+
+data class AppUiState(
+    val screen: AppScreen = AppScreen.PAIR,
+    val host: String = "",
+    val port: String = "8787",
+    val code: String = "",
+    val tokenOverride: String = "",
+    val token: String = "",
+    val frontApp: String = "",
+    val pendingApprovals: Int = 0,
+    val remote: Boolean = false,
+    val connected: Boolean = false,
+    val busy: Boolean = false,
+    val recording: Boolean = false,
+    val status: String = "",
+    val error: String? = null,
+    val lastText: String? = null,
+)
+
+class BackseatViewModel(application: Application) : AndroidViewModel(application) {
+    private val prefs = application.getSharedPreferences("backseat", Application.MODE_PRIVATE)
+    private val api = BackseatApi()
+
+    private val _ui = MutableStateFlow(loadInitialState())
+    val ui: StateFlow<AppUiState> = _ui.asStateFlow()
+
+    private var pollJob: Job? = null
+    private var startJob: Job? = null
+    private var voice: VoiceSession? = null
+    private var held = false
+    private var talkGeneration = 0
+
+    private fun loadInitialState(): AppUiState {
+        val host = prefs.getString("host", "") ?: ""
+        val port = prefs.getString("port", "8787") ?: "8787"
+        val token = prefs.getString("token", "") ?: ""
+        return if (token.isBlank()) {
+            AppUiState(host = host, port = port)
+        } else {
+            AppUiState(
+                screen = AppScreen.MAIN,
+                host = host,
+                port = port,
+                token = token,
+                status = "正在连接…",
+            )
+        }
+    }
+
+    init {
+        if (_ui.value.token.isNotBlank()) startPolling()
+    }
+
+    fun updateHost(value: String) = _ui.update { it.copy(host = value, error = null) }
+    fun updatePort(value: String) = _ui.update { it.copy(port = value, error = null) }
+    fun updateCode(value: String) = _ui.update { it.copy(code = value, error = null) }
+    fun updateTokenOverride(value: String) = _ui.update { it.copy(tokenOverride = value, error = null) }
+    fun clearError() = _ui.update { it.copy(error = null) }
+
+    fun pair() {
+        val s = _ui.value
+        val host = s.host.trim()
+        val port = s.port.trim().toIntOrNull()
+        val override = s.tokenOverride.trim()
+        if (host.isBlank()) {
+            _ui.update { it.copy(error = "请填 Mac 的局域网 IP 或主机名") }
+            return
+        }
+        if (port == null || port !in 1..65535) {
+            _ui.update { it.copy(error = "端口不对") }
+            return
+        }
+        if (override.isBlank() && s.code.isBlank()) {
+            _ui.update { it.copy(error = "请填 4 位配对码，或展开高级填 token") }
+            return
+        }
+        if (_ui.value.busy) return
+
+        _ui.update { it.copy(busy = true, error = null, status = "正在连接…") }
+        viewModelScope.launch {
+            try {
+                val token = if (override.isNotBlank()) {
+                    override
+                } else {
+                    api.pair(host, port, s.code.trim())
+                }
+                // 配对成功不等于 token 可用；拿一次 state 验证，也顺便填上前台 App。
+                val mac = api.state(host, port, token)
+                prefs.edit()
+                    .putString("host", host)
+                    .putString("port", port.toString())
+                    .putString("token", token)
+                    .apply()
+                _ui.update {
+                    it.copy(
+                        screen = AppScreen.MAIN,
+                        host = host,
+                        port = port.toString(),
+                        token = token,
+                        tokenOverride = "",
+                        code = "",
+                        connected = true,
+                        busy = false,
+                        frontApp = mac.frontApp,
+                        pendingApprovals = mac.pendingApprovals,
+                        remote = mac.remote,
+                        status = "已连接",
+                        error = null,
+                    )
+                }
+                startPolling()
+            } catch (e: Exception) {
+                _ui.update {
+                    it.copy(
+                        busy = false,
+                        connected = false,
+                        error = e.message ?: "连接失败",
+                        status = "",
+                    )
+                }
+            }
+        }
+    }
+
+    fun disconnect() {
+        pollJob?.cancel()
+        pollJob = null
+        talkGeneration++
+        held = false
+        voice?.abort()
+        voice = null
+        startJob?.cancel()
+        startJob = null
+        prefs.edit().remove("token").apply()
+        _ui.update {
+            it.copy(
+                screen = AppScreen.PAIR,
+                token = "",
+                tokenOverride = "",
+                connected = false,
+                recording = false,
+                busy = false,
+                status = "",
+                error = null,
+                lastText = null,
+                frontApp = "",
+                pendingApprovals = 0,
+            )
+        }
+    }
+
+    private fun startPolling() {
+        pollJob?.cancel()
+        pollJob = viewModelScope.launch {
+            while (isActive) {
+                val s = _ui.value
+                if (s.screen != AppScreen.MAIN || s.token.isBlank()) break
+                val port = s.port.toIntOrNull()
+                if (port != null) {
+                    try {
+                        val mac = api.state(s.host, port, s.token)
+                        _ui.update {
+                            it.copy(
+                                connected = true,
+                                frontApp = mac.frontApp,
+                                pendingApprovals = mac.pendingApprovals,
+                                remote = mac.remote,
+                            )
+                        }
+                    } catch (_: Exception) {
+                        _ui.update { it.copy(connected = false) }
+                    }
+                }
+                delay(2_000)
+            }
+        }
+    }
+
+    fun startTalk() {
+        val s = _ui.value
+        if (held || s.recording || s.token.isBlank()) return
+        val port = s.port.toIntOrNull() ?: return
+        if (s.host.isBlank()) return
+
+        held = true
+        val generation = ++talkGeneration
+        val id = UUID.randomUUID().toString()
+        _ui.update {
+            it.copy(
+                recording = true,
+                error = null,
+                lastText = null,
+                status = "正在开麦…",
+            )
+        }
+
+        startJob = viewModelScope.launch {
+            var micStarted = false
+            try {
+                val engine = api.startMic(s.host, port, s.token, id)
+                micStarted = true
+
+                if (!held || generation != talkGeneration) {
+                    api.endMic(s.host, port, s.token, id, -1, cancel = true)
+                    return@launch
+                }
+
+                val session = VoiceSession(api, s.host, port, s.token, id)
+                session.startRecording()
+
+                if (!held || generation != talkGeneration) {
+                    try {
+                        session.stop()
+                    } catch (_: Exception) {
+                    }
+                    return@launch
+                }
+
+                voice = session
+                _ui.update {
+                    it.copy(
+                        recording = true,
+                        status = if (engine == "ime") "正在说话…（手机声音 → Mac 输入法）" else "正在说话…（Mac 内置识别）",
+                    )
+                }
+            } catch (e: Exception) {
+                if (micStarted) {
+                    try {
+                        api.endMic(s.host, port, s.token, id, -1, cancel = true)
+                    } catch (_: Exception) {
+                    }
+                }
+                if (generation == talkGeneration) {
+                    held = false
+                    _ui.update {
+                        it.copy(
+                            recording = false,
+                            error = e.message ?: "开麦失败",
+                            status = "",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun stopTalk() {
+        if (!held) return
+        held = false
+        val session = voice
+        if (session == null) {
+            _ui.update { it.copy(recording = false, status = "已取消") }
+            return
+        }
+        voice = null
+        _ui.update { it.copy(recording = true, status = "正在收尾…") }
+        viewModelScope.launch {
+            try {
+                val text = session.stop()
+                val clean = text?.trim().orEmpty()
+                _ui.update {
+                    it.copy(
+                        recording = false,
+                        lastText = clean.ifBlank { null },
+                        status = if (clean.isBlank()) "已发送" else "识别结果：$clean",
+                    )
+                }
+            } catch (e: Exception) {
+                _ui.update {
+                    it.copy(
+                        recording = false,
+                        error = e.message ?: "识别失败",
+                        status = "",
+                    )
+                }
+            }
+        }
+    }
+
+    fun sendKey(key: String) {
+        val s = _ui.value
+        val port = s.port.toIntOrNull() ?: return
+        if (s.token.isBlank()) return
+        viewModelScope.launch {
+            try {
+                api.key(s.host, port, s.token, key)
+                _ui.update { it.copy(error = null, status = "已发送按键：$key") }
+            } catch (e: Exception) {
+                _ui.update { it.copy(error = e.message ?: "按键失败") }
+            }
+        }
+    }
+
+    fun sendPrompt(text: String) {
+        val s = _ui.value
+        val port = s.port.toIntOrNull() ?: return
+        if (s.token.isBlank() || text.isBlank()) return
+        viewModelScope.launch {
+            try {
+                api.prompt(s.host, port, s.token, text, submit = false)
+                _ui.update { it.copy(error = null, status = "已把文字输入 Mac") }
+            } catch (e: Exception) {
+                _ui.update { it.copy(error = e.message ?: "输入失败") }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        talkGeneration++
+        held = false
+        pollJob?.cancel()
+        startJob?.cancel()
+        voice?.abort()
+        voice = null
+        super.onCleared()
+    }
+}

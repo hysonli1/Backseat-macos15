@@ -1,0 +1,214 @@
+# Backseat Android 移植任务拆解
+
+> 基线日期：2026-12-24  
+> 目标：把 Backseat 的 iPhone 端能力尽量移植到 Android 手机 + 平板（同一 APK，自适应布局），连接现有的 Mac 端 Backseat。
+
+## 0. 当前状态
+
+### 已跑通（原型 `/apps/android`）
+
+- Kotlin + Jetpack Compose 单 Activity 工程；AGP 8.7.3、Kotlin 2.0.21、Gradle 8.11.1、JDK 21。
+- `minSdk 26`，`targetSdk/compileSdk 35`。
+- 手动填 Mac 地址 + 端口 + 4 位配对码；也支持“已有 token”直接连接（原型里方便测试）。
+- 配对成功后保存 host/port/token；`/api/state` 每 2 秒轮询，显示连接状态、Mac 前台 App、待审批数量。
+- 按住说话：`AudioRecord` 16kHz / mono / PCM16 → `/api/mic/start` → `/api/mic/chunk?seq=` → `/api/mic/end`。
+- 常用键：回车、退格、Esc、Tab（`/api/key`）。
+- 文字输入：把文本发送到 Mac 当前输入框（`/api/prompt`）。
+- 已编译出 debug APK：`apps/android/app/build/outputs/apk/debug/app-debug.apk`。
+
+### 尚未开始 / 下一步
+
+- 小米手机首次安装需要用户在“开发者选项”里打开 **USB 安装** 和 **USB 调试（安全设置）**；否则 `adb install` 会报 `INSTALL_FAILED_USER_RESTRICTED`，adb 输入也会报 `INJECT_EVENTS`。
+- 平板自适应布局、触控板、审批卡片、目标 App、离线收件箱、极简语音模式、后台/通知、设置页等都还没做。
+- 当前代码还是原型结构（4 个 Kotlin 文件），后续并行开发前先做一次小的目录/接口整理。
+
+## 1. 移植边界
+
+**可以直接移植/对齐 iPhone 端：**
+
+| iPhone 功能 | Android 对应 |
+|---|---|
+| 手动填 Mac 地址 + 4 位配对码、token 鉴权 | 同一 HTTP 协议，手动地址 + NsdManager mDNS 发现 |
+| 按住说话、上滑取消、松手结束 | 触屏按压手势 + AudioRecord 流式上传 |
+| 输入法模式（Mac 微信输入法） / Mac 内置识别 | 完全沿用 Mac 端 `/api/mic/*` 协议，Android 不做识别 |
+| 常用键、全按键面板、清空/发送、快捷短语 | Compose 按键区 + `/api/key`、`/api/prompt`、`/api/input` |
+| 触控板移动、单击/双击/右键、拖拽、滚动、缩放 | `/api/mouse`、`/api/click`、`/api/scroll`；低延迟优先走 WebSocket 8788 |
+| Claude Code 审批、高风险提示、离开电脑模式 | `/api/state` 的 pending + `/api/approval` + `/api/mode` |
+| 目标 App 选择（跟随前台 / 固定 App） | `/api/apps` + `/api/target` |
+| 灵感收件箱（离线说话，连上后发送） | Android `SpeechRecognizer`（以设备支持为准）+ 本地队列 |
+| 极简语音模式、深浅外观、快捷短语、震动反馈、麦克风测试 | Compose 页面 + DataStore/SharedPreferences + 触觉反馈 |
+| 手机侧键/控制中心/锁屏/灵动岛 | Android 通知动作、常驻通知、快捷设置磁贴、桌面快捷方式、前台服务（能力不完全等价） |
+
+**不能直接等价移植：**
+
+- Apple Watch、iPhone 侧键、Dynamic Island、iOS 控制中心/锁屏小组件、iOS 快捷指令、iOS 键盘扩展。
+- Android 上以**快捷设置磁贴、通知动作、桌面快捷方式、桌面小组件**作为替代；后台持续麦克风还受 Android 版本和厂商限制（Android 14+ 需 `FOREGROUND_SERVICE_MICROPHONE`，小米还需额外后台限制处理）。
+
+**协议不在 Android 侧重做：**
+
+- Mac 端仍是 HTTP 8787、WebSocket 8788；Android 只作为客户端。
+- 明文 HTTP 只在局域网/可信 VPN 使用，不在公网暴露；后续在设置/文档中明确提示。
+
+## 2. 目标架构与目录约定
+
+原型暂时保持 4 个文件；开始并行开发前，拆为：
+
+```text
+apps/android/app/src/main/java/dev/backseat/android/
+  MainActivity.kt
+  App.kt                    # 导航 / 应用壳 / 生命周期
+  data/
+    BackseatApi.kt          # HTTP + WebSocket 客户端（唯一协议入口）
+    Models.kt               # State / PendingApproval / MacApp / PairResult ...
+    ConnectionStore.kt      # host/port/token、DataStore 或 SharedPreferences
+    Discovery.kt            # NsdManager mDNS 发现
+    MockBackseatApi.kt      # 测试替身
+  audio/
+    VoiceSession.kt         # AudioRecord → PCM 分片
+    VoiceController.kt      # 状态机：idle / starting / recording / ending
+    SpeechRecognizer.kt     # 离线收件箱用，可选
+  feature/
+    connect/                # 配对 / 发现 / 手动地址
+    talk/                   # 按住说话 / 极简语音模式
+    keys/                   # 常用键 / 全按键面板 / 快捷短语
+    trackpad/               # 触控板 / 手势 / 灵敏度
+    approvals/              # 审批队列 / 高风险 / 离开电脑
+    target/                 # 目标 App 列表
+    inbox/                  # 离线灵感收件箱
+    settings/               # 设置 / 外观 / 关于 / 日志
+    notifications/          # 前台服务、通知动作、快捷设置磁贴
+  ui/
+    theme/                  # 颜色、字号、间距、形状
+    components/             # 共用按钮/卡片/状态条
+    responsive/             # WindowSizeClass、单栏/双栏
+```
+
+**共享文件约定：**
+
+- `BackseatApi`、`Models`、`ConnectionStore`、`App.kt`、`MainActivity.kt` 是高层共享文件；每个阶段只由 Lead 或指定 owner 修改，其他人通过接口/回调接入。
+- 每个功能包由各自 owner 负责；需要跨包改动时先发消息协调，不直接改别人目录。
+- 所有功能模块必须能在没有真机时用 fake API / Compose preview 跑起来。
+
+## 3. 任务清单
+
+状态标记：`[x]` 原型已有、`[ ]` 待做、`~` 需要重构/完善。
+
+### P0 基线与契约（Lead 先完成，其他子代理等待）
+
+| ID | 任务 | 输出 / 文件 | 验收 |
+|---|---|---|---|
+| T0.1 | 固定工程配置、wrapper、忽略 `local.properties/build` | `apps/android/**` | `./gradlew :app:assembleDebug` 在 JDK 21 + SDK 35 可复现 |
+| T0.2 `~` | 收敛协议契约：所有 HTTP 方法、JSON 字段、错误、超时；补充 WebSocket | `data/BackseatApi.kt`, `data/Models.kt` | 对 Mac 当前版本跑通配对/state/key/mic/prompt；单测使用 MockWebServer |
+| T0.3 | 应用壳与 Navigation：Pair → Main；底部/侧边导航占位 | `App.kt`, `MainActivity.kt`, `ui/` | 手机上单栏可运行；平板断点留接口 |
+| T0.4 | 设备测试说明（小米特殊设置、adb、权限） | `apps/android/README.md` | 新同事/代理按文档可安装并连接 |
+| T0.5 `~` | 把原型 4 文件移到目录结构，保留现有行为 | 全工程 | 原型功能回归通过；便于后续并行 |
+
+### P1 连接、发现、基础状态
+
+| ID | 任务 | 依赖 | 验收 |
+|---|---|---|---|
+| T1.1 `~` | 配对页完善：host/port 校验、配对错误码、重试、加载态；token 安全存储；退出/重配 | T0.2 | 填 4 位码配对成功；token 重启保留；错误可读 |
+| T1.2 `[ ]` | NsdManager mDNS 发现 `_backseat._tcp`，列出局域网 Mac；手输地址兜底 | T1.1 | 手机同一 Wi-Fi 能发现 Mac 名；失败不阻塞手动连接 |
+| T1.3 `~` | 状态轮询改成健壮的长轮询/退避/取消；连接断开提示；前后台暂停恢复；显示 frontApp/pending/remote | T0.2 | 断网自动重连；不泄漏请求；切后台不频繁轮询 |
+| T1.4 `[ ]` | 目标 App：`/api/apps` 列表、搜索、跟随前台、`/api/target` | T1.3 | 切换目标后 Mac 固定目标生效/恢复跟随 |
+| T1.5 `[ ]` | 设备信息/诊断：Mac 名、端口、token 状态；`/api/log` 可选上报 | T1.1 | 设置页可看到连接信息；不显示 token 明文 |
+
+### P2 语音（核心）
+
+| ID | 任务 | 依赖 | 验收 |
+|---|---|---|---|
+| T2.1 `~` | 按住说话状态机：idle → starting → recording → ending → delivered/failed；上滑取消、权限拒绝、重复按压、快速松手 | T0.2 | 快速点/按住/滑出都不卡死；每次只发一轮 |
+| T2.2 `~` | 音频流稳定性：44100？保持 16k；分片 64ms；seq 连续；网络失败；`lastSeq` 正确；麦克风测试页 | T2.1 | 真机说 3–10 秒可被 Mac 微信输入法识别；无丢字/重复 |
+| T2.3 `[ ]` | Mac engine 回显：ime / apple；apple 模式显示识别结果；ime 模式不显示空结果，只显示“已发送” | T2.1 | 两种模式 UI 行为区分正确 |
+| T2.4 `[ ]` | 极简语音模式：大按钮、极少控件、上滑取消、震动/声音反馈 | T2.1 | 一屏只有一个核心按钮；手机/平板都可用 |
+| T2.5 `[ ]` | 前台服务/后台说话：前台服务通知、息屏/切后台、通知“结束/取消”动作、Android 14+ 麦克风类型 | T2.1, T4.2 | 锁屏/切后台短时间可用（按系统限制）；无权限不崩溃 |
+| T2.6 `[ ]` | 麦克风测试页：显示输入电平、权限状态、Mac engine、最近一轮耗时 | T2.2 | 用户能判断手机是否在收音、Mac 是否在收 |
+
+### P3 输入与触控板
+
+| ID | 任务 | 依赖 | 验收 |
+|---|---|---|---|
+| T3.1 `~` | 常用键：回车、⌘回车、换行、退格、Esc、Tab、空格、方向键、1/2/3、逗号/句号 | T0.2 | 与 iOS 常用键对齐；/api/key 测试 |
+| T3.2 `[ ]` | 全按键面板与快捷短语（增删/排序、长按删除） | T3.1 | 可滚动、手机小屏不遮挡；重启保留 |
+| T3.3 `[ ]` | 输入框同步：`GET /api/input` 预览、`POST /api/input` 修改/提交/清空 | T0.2 | 松手后能看到 Mac 输入框，并可改字/发送/清空 |
+| T3.4 `[ ]` | 触控板基础：单指移动 `/api/mouse`、单击/双击/右键 `/api/click` | T0.2 | 手机端指针移动平滑；灵敏度可调 |
+| T3.5 `[ ]` | 触控板进阶：按住拖拽、双指滚动、双指轻点右键、捏合缩放、fling/惯性 | T3.4 | 手势不互相抢；滚动/缩放与 iOS 体验接近 |
+| T3.6 `[ ]` | 三指/四指手势（可配置） | T3.5 | 动作可设置；不触发系统返回冲突 |
+| T3.7 `[ ]` | WebSocket 8788 低延迟通道 + HTTP 回退 | T3.4 | 高频鼠标事件延迟明显低于纯 HTTP；断线回退 |
+| T3.8 `[ ]` | “离开电脑” remote 模式与触控板/审批联动 | T1.3 | `/api/mode` 状态同步；通知/审批行为符合 Mac 端 |
+
+### P4 审批与离线能力
+
+| ID | 任务 | 依赖 | 验收 |
+|---|---|---|---|
+| T4.1 `[ ]` | 审批列表/卡片：工具、命令、风险高亮、pending 计数；`/api/approval` approve/deny | T1.3 | Claude Code 的 hook 推送可在手机审批；超时/离开电脑按 Mac 规则 |
+| T4.2 `[ ]` | 审批通知：前台/后台通知、操作按钮、权限 POST_NOTIFICATIONS 引导 | T4.1 | 收到审批有通知；点通知回到对应卡片 |
+| T4.3 `[ ]` | 灵感收件箱：离线说话（系统 SpeechRecognizer）→ 本地存储 → 重连发送；编辑/删除/重试 | T2.1 | 断网说话不丢；重连后可逐条发送到 Mac |
+| T4.4 `[ ]` | 离线队列持久化、容量限制、失败重试、清空确认 | T4.3 | 杀进程恢复队列；磁盘/隐私说明 |
+| T4.5 `[ ]` | 分享/接收文本到 Backseat（Android share intent，可选） | T3.2 | 从其他 App 分享文字可输入/排队 |
+
+### P5 平板与响应式（和 P1–P4 并行）
+
+| ID | 任务 | 依赖 | 验收 |
+|---|---|---|---|
+| T5.1 | WindowSizeClass 接入；compact / medium / expanded 断点 | T0.3 | 手机竖屏单栏；平板横屏切换布局不重启丢状态 |
+| T5.2 | 平板双栏：左侧连接/语音/触控板，右侧状态/审批/目标/设置（具体以可用性测试为准） | T5.1 | 平板横屏无超宽文本；两栏可独立滚动 |
+| T5.3 | 大屏触控板：按可用空间扩展、手势区域与侧边栏不冲突 | T3.4, T5.2 | 平板触控板尺寸合理；旋转后重算 |
+| T5.4 | 横竖屏、分屏、折叠屏状态保持；导航/返回处理 | T5.1 | 旋转不改布局状态；系统返回不退出正在录音 |
+| T5.5 | 手机/平板截图矩阵与间距/字号验证 | T5.1 | 5.5–7" 手机、10–12" 平板、横竖屏人工检查 |
+| T5.6 | 大屏键盘快捷键/外接键盘（可选） | T5.1 | 外接键盘 Tab/回车可用 |
+
+### P6 设置、外观与质量
+
+| ID | 任务 | 依赖 | 验收 |
+|---|---|---|---|
+| T6.1 `[ ]` | 设置页：外观（跟随系统/浅/深）、震动、灵敏度、三/四指动作、快捷短语、目标 App、清空数据、关于 | T0.3 | 设置持久化；立即生效 |
+| T6.2 `[ ]` | 主题与品牌：浅色/深色、动态色可选、防误触间距、按钮至少 48dp | T6.1 | 深浅模式对比足够；不刺眼 |
+| T6.3 `[ ]` | 键盘/输入法细节：数字键盘、IME 遮挡、返回键、状态恢复 | T1.1 | 输入框不被键盘盖住；提交不丢字 |
+| T6.4 `[ ]` | 单元测试：协议 JSON、序列化、状态机、语音状态机 | T0.2 | CI 可跑；核心逻辑覆盖率合理 |
+| T6.5 `[ ]` | 仪器/冒烟测试：`adb` 启动、配对、状态、键、录音开始/结束 | T6.4 | 至少一条真机/模拟器冒烟脚本 |
+| T6.6 `[ ]` | 真机矩阵：小米 HyperOS 3（现有手机）、Android 12/14/16、平板设备 | 设备 | 记录已知厂商限制；权限/后台行为有结论 |
+| T6.7 `[ ]` | 稳定性：断网/切 Wi-Fi/切后台/杀 Mac 端/重连/长按 60 秒/重复连接 | T2.2, T1.3 | 不出崩溃；有错误提示和重试 |
+| T6.8 `[ ]` | 电量/内存/网络流量粗测 | T2.2 | 空闲轮询合理；录音时无内存增长 |
+| T6.9 `[ ]` | 发布：应用图标/自适应图标、release 签名配置（私下）、版本号、构建说明、隐私/明文 HTTP 提示、无密钥入库 | T6.6 | release APK 可安装；仓库无签名密码 |
+
+### P7 文档与协作
+
+| ID | 任务 | 验收 |
+|---|---|---|
+| T7.1 | `apps/android/README.md`：构建、安装、连接 Mac、小米权限、平板布局、已知问题 | 新人 5 分钟能跑起来 |
+| T7.2 | 协议文档/接口测试（HTTP + WebSocket） | Android 改动有据可查 |
+| T7.3 | 后续子代理任务卡（下节）与共享文件边界 | 可直接派活 |
+
+## 4. 子代理并行建议
+
+**先由 Lead 做 P0：** 将原型整理成目录、冻结 `BackseatApi` / `Models` / `ConnectionStore` / `AppUiState` 契约，再开始并行。否则多个子代理同时改 4 个原型文件会冲突。
+
+并行波次建议（同一时间最多 4 个子代理，先做接口再合入）：
+
+| 子代理 | 负责范围（只改自己的目录） | 任务 | 依赖 |
+|---|---|---|---|
+| A `network` | `data/network/`、`data/discovery/`、`feature/connect/`、`feature/target/` | T1.1–T1.5、T4.5 | T0.2 |
+| B `audio` | `audio/`、`feature/talk/`、`feature/inbox/`、`feature/notifications/`（语音部分） | T2.1–T2.6、T4.3–T4.4、T5.3 的语音区域 | T0.2 |
+| C `input` | `feature/keys/`、`feature/trackpad/`、`data/websocket/` | T3.1–T3.8 | T0.2 |
+| D `large-screen-ui` | `ui/theme/`、`ui/components/`、`ui/responsive/`、`feature/settings/`、`MainActivity.kt` 的壳（仅由 Lead 合入） | T5.1–T5.6、T6.1–T6.3 | T0.3 |
+| E `approvals` | `feature/approvals/`、`data/` 中审批模型、通知部分 | T4.1–T4.2 | T1.3 |
+| F `qa` | `app/src/test/`、`app/src/androidTest/`、`scripts/android-smoke.sh`、`docs/` | T6.4–T6.8、T7.1–T7.2 | 随各功能合入 |
+
+**协作规则：**
+
+1. 每个子代理开工前先读本文件与 `apps/android` 现有代码；不要改别人的目录。
+2. 共享文件（`BackseatApi.kt`、`Models.kt`、`App.kt`、`MainActivity.kt`、`BackseatViewModel.kt`）默认由 Lead/指定 owner 修改；其他代理通过接口或回调接入，必要时先发消息说明。
+3. 每个任务完成后给 Lead：改的文件、验收方式、是否需要真机、已知问题。
+4. 合并顺序：`P0 契约` → `network` → `audio` / `input` / `large-screen-ui` 并行 → `approvals` → `qa` 回归。
+5. 原型当前在 `android` 分支；合并前先跑 `./gradlew :app:assembleDebug`，再跑 `qa` 的冒烟检查。
+
+## 5. 原型验收与下一步（先交付）
+
+- [x] 工程可构建（debug APK）。
+- [ ] 安装到小米手机（等待机主打开“USB 安装”）。
+- [ ] 手机配对 Mac，主页显示“已连接 Mac”。
+- [ ] 长按说话并松手，Mac 微信输入法能出字。
+- [ ] 常用键在 Mac 生效。
+- [ ] 文字输入在 Mac 当前输入框生效。
+- [ ] 平板/手机截图矩阵（后续响应式阶段）。

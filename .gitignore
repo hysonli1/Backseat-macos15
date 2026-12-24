@@ -6,3 +6,7 @@ mac/.build/
 .DS_Store
 xcuserdata/
 /build/
+
+apps/android/local.properties
+apps/android/.gradle/
+apps/android/**/build/
