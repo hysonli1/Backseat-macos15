@@ -1104,11 +1104,7 @@ private fun SettingsTab(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(Modifier.widthIn(max = 640.dp).fillMaxWidth()) {
-            ConnectionCard(state)
-            Spacer(Modifier.height(16.dp))
             SettingsAppearanceSection(settings = appSettings)
-            Spacer(Modifier.height(12.dp))
-            SettingsControlsSection(settings = appSettings)
             Spacer(Modifier.height(12.dp))
 
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -1148,6 +1144,12 @@ private fun SettingsTab(
                     }
                 }
             }
+            Spacer(Modifier.height(12.dp))
+
+            SettingsControlsSection(settings = appSettings)
+            Spacer(Modifier.height(12.dp))
+
+            ConnectionCard(state)
             Spacer(Modifier.height(12.dp))
 
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -1211,6 +1213,7 @@ private fun SettingsTab(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
             Spacer(Modifier.height(24.dp))
         }
     }

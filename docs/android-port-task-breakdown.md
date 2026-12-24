@@ -90,6 +90,7 @@
 - iPhone 实机参考：USB 能识别 `idevice_id`，但 `idevicescreenshot` 报缺少 Developer Disk Image（screenshotr Invalid service），iPhone 镜像不可用；桌面 Computer Use 也缺 Accessibility/Screen Recording 权限，因此未能截取 iOS 实机界面，继续按 `apps/Phone/*.swift` 源码对齐。
 - **release 构建准备**：`app/build.gradle.kts` 增加可选的 `keystore.properties` 读取（有则创建 release signingConfig，没有仍可生成 unsigned APK）；新增 [keystore.properties.example](apps/android/keystore.properties.example)，`.gitignore` 忽略 `keystore.properties` / `*.jks` / `*.keystore`。`./gradlew :app:assembleRelease` 已构建成功，产出 7.0MB `app-release-unsigned.apk`（尚未配置正式签名密钥；`versionName` 仍 0.1.0-prototype）。
 - **iOS 模拟器准备（进行中）**：安装本地 XcodeGen 2.49.1（/private/tmp，不污染系统），生成 `apps/Backseat.xcodeproj`；`xcodebuild -downloadPlatform iOS` 正在下载 iOS 18.6 Simulator runtime（8.86GB，约 18%）；下载完成后创建模拟器、编译 iOS App、用临时预览副本（自动配对）跑起来并用 `simctl` 截图。
+- **设置页顺序对齐 iOS**：参考 `SettingsPage` 把设置页重排为：外观 → 快捷短语 → 目标 App → 触控与反馈 → 连接状态卡 → 离开电脑 → 麦克风测试 → 连接/解除配对 → 版本说明；真机确认首屏现在是外观 / 快捷短语 / 目标 App / 触控与反馈。单元测试 8 类 70 用例通过。
 
 ### 尚未开始 / 下一步
 
