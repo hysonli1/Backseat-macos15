@@ -93,6 +93,19 @@
 - **设置页顺序对齐 iOS**：参考 `SettingsPage` 把设置页重排为：外观 → 快捷短语 → 目标 App → 触控与反馈 → 连接状态卡 → 离开电脑 → 麦克风测试 → 连接/解除配对 → 版本说明；真机确认首屏现在是外观 / 快捷短语 / 目标 App / 触控与反馈。单元测试 8 类 70 用例通过。
 - **审批 bottom sheet 继续 iOS 化**：不再复用 Material `ApprovalCard` 作为弹层内容，改为 iOS `ApprovalSheet` 样式——44dp 工具图标块（Bash `>_` / 编辑 / 网页 / 其他）、`Claude 想${title}` + project、>1 条时「还有 N 个」胶囊、等宽字体命令框（最高 130dp 可滚）、高风险警示、104dp「拒绝」+ 全宽「✓ 允许」+「在电脑上处理」、1.5 秒本地提交锁、断网/错误提示。审批页/子页仍用原 `ApprovalCard`。编译与 70 单测通过；**因手机 USB 在安装前后掉线，新的弹层样式尚未真机复验**。
 
+### 第八波 iOS 模拟器实机对照（2026-12-25 凌晨）
+
+- **iOS 模拟器终于可用**：Xcode 16.4 的 `xcodebuild -downloadPlatform iOS` 下载 iOS 18.6（22G86）到 99.9% 后报 `not having an extractor`，未注册 runtime。后用 `ipsw ota extract --key-val <ArchiveDecryptionKey>` 解包用户下载的 `.aar`，再 `xcrun simctl runtime add .../043-18670-100.dmg` 成功；`simctl list runtimes` 显示 `iOS 18.6 (22G86) Ready`。
+- **预览构建**：临时副本 `/Users/lihaisong/Downloads/backseat-ios-preview`（不修改仓库 iOS 源码）：跳过配对页、用 `BACKSEAT_PREVIEW_TOKEN` 自动 adopt 当前 Mac token；去掉 Watch 依赖（本机无 watchOS runtime）；将依赖 iOS 26 `SpeechTranscriber/SpeechAnalyzer` 的 `PhoneTranscriber` 在临时副本中替换为 unavailable 桩（Xcode 16.4 SDK 无该 API）。`xcodebuild` 对 iPhone 16 / iOS 18.6 模拟器构建成功，`simctl install/launch` 运行正常。
+- **模拟器**：iPhone 16（`467A7525-1E3C-40E0-BCC6-9FAE35D8140B`）headless 启动，未打开 Simulator 窗口，未改 Mac 桌面布局。截图文件：`/private/tmp/ios-home2.png`（主屏）、`/private/tmp/ios-settings.png`（设置）、`/private/tmp/ios-voice.png`（语音模式）。
+- **实际 iOS UI 与 Android 的主要差异**（对照 SwiftUI 源码）：
+  - iOS 默认 **Dark**（Info.plist `UIUserInterfaceStyle=Dark`），Android 默认跟随系统（当前平板/手机为浅色）；iOS 主页状态卡显示 Claude 状态「空闲 / 工作中 / 完成 / 等你回复」+ body，Android 目前只显示「已连接 Mac / 地址 / 前台 App」（`/api/state` 的 `sessions/events` 尚未被 Android ViewModel 消费）。
+  - iOS header 是连接胶囊 + 离开电脑/遥控中 + 两个圆形图标按钮（波形=语音模式、滑杆=设置）；Android 是语音模式文字胶囊 + 第二行 审批/收件箱/Mac 输入框/设置 胶囊（Android 额外能力入口，功能未丢）。
+  - iOS 语音模式是「切换模式」+ 电脑输入框预览卡 + 常用键行 + 大按钮 + 底部清空/发送；Android VoiceModeScreen 更极简，暂无输入框预览/键行/清空发送（Android 额外保留了「离开电脑模式」徽标）。
+  - 设置页顺序已基本对齐；iOS 使用系统 grouped Form（纯黑背景、分组行），Android 仍是圆角卡片（内容一致：外观 / 快捷短语 / 目标 App / 鼠标灵敏度 / 三指 / 四指 / 连接）。
+  - iOS 主页内嵌触控板无左右键与「最近操作」行；Android 为兼顾旧功能保留。
+- **未动**：Android 平板系统设置/桌面布局（仅 APK 测试，旋转测试已恢复原 `user_rotation=1`、`accelerometer_rotation=1`）；iOS 源码仓库未改；预览副本与下载文件留在 Downloads。
+
 ### 尚未开始 / 下一步
 
 - 真机待验收：第四波平板双栏/旋转、极致语音模式入口与手势、三/四指触控、灵敏度/触觉实际效果、通知点击深链、应用图标；以及前几波待验收项（拖拽/缩放/惯性、逐键、输入框写回、短语发送、离线语音、麦克风测试录音、目标 App 切换、后台/息屏说话、通知内联动作、磁贴）。
