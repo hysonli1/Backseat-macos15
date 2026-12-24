@@ -71,7 +71,7 @@ adb shell getprop ro.build.version.release
 - 审批通知深链：点击通知打开审批 tab（EXTRA_OPEN_TAB / EXTRA_APPROVAL_ID，onCreate/onNewIntent）
 - 自适应应用图标：珊瑚橙底 + 白色麦克风
 
-2026-12-24 已在 Xiaomi 23078RKD5C（Android 16）真机验证：token 与 4 位配对码连接、mDNS 发现、按住说话由 Mac 微信输入法成功插入文字、上滑取消、WebSocket 触控板移动、审批拒绝真实 hook、浅/深色主题切换、说话期间前台服务通知、审批高优先级通知、快速点按无崩溃等已通过；具体待验收项见任务拆解。
+2026-12-24 已在 Xiaomi 23078RKD5C（Android 16）真机验证：token 与 4 位配对码连接、mDNS 发现、按住说话由 Mac 微信输入法成功插入文字、上滑取消、WebSocket 触控板移动、审批拒绝真实 hook、浅/深色主题切换、说话期间前台服务通知、审批高优先级通知、快速点按无崩溃、极致语音模式（发送/取消/返回）、手机横屏 MEDIUM 侧栏与模拟宽屏双栏等已通过；其余见任务拆解。
 
 ## 还没有做 / 待完善
 

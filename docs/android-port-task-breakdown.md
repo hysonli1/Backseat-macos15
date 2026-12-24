@@ -57,6 +57,7 @@
 - **极致语音模式**：`feature/voicemode/`（voice-mode 子代理）提供 `VoiceModeScreen`：极简顶部连接/前台 App/退出，底部 52% 高度大按住说话按钮，上滑取消区（进度/取消确认）、录音计时/波形、已发送/错误卡；宽屏双栏式排版；复用 `Modifier.talkGesture` 与 `onCancelTalk`。MainActivity 顶栏新增「语音模式」入口；系统返回键退出语音页。**未真机验证**。
 - **应用图标**：新增珊瑚橙底 + 白色麦克风 adaptive launcher icon（`res/mipmap-anydpi-v26/ic_launcher.xml`、`res/drawable/ic_launcher_foreground.xml`、`res/values/colors.xml`），Manifest 设置 `android:icon/roundIcon`。
 - 测试：`./gradlew :app:assembleDebug :app:testDebugUnitTest` 通过（7 类 66 用例）。
+- **第四波真机验证（Xiaomi 23078RKD5C / Android 16）**：顶栏「语音模式」进入全屏页成功；按住说话显示「已发送」，上滑松手显示「已取消 / 这一轮没有发送到 Mac」，系统返回退出语音模式；手机横屏（904dp）显示 MEDIUM 左侧 tab 栏；临时 `wm density 320` 模拟宽屏（约 1356dp）时出现真正双栏——左语音/按键、右触控板 tab，验证后已恢复 density 480 与竖屏。真机平板、三/四指触控、灵敏度/触觉效果、通知深链、图标外观仍待验收。
 
 ### 尚未开始 / 下一步
 
