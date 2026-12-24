@@ -275,6 +275,30 @@ bash scripts/build-app.sh      # 产物在 build/Backseat.app
 
 微信输入法这边需要：麦克风选「自动检测 / 跟随系统」，语音用「按住说话」，长按键为 `fn`（与 Backseat 默认一致）。
 
+### Backseat Mic 开机自愈
+
+部分机器（尤其是黑苹果）开机时，CoreAudio 会在添加 `BackseatMic` HAL 设备时抛异常
+（`HALS_PlugIn.cpp:1427 Caught exception trying to add device`）。驱动文件本身有效，
+但系统音频列表里没有 `Backseat Mic`，Backseat 会退回内置识别；重启一次 `coreaudiod` 后即可恢复。
+
+可以把下面的自愈脚本安装成 LaunchDaemon：用户登录后自动重启一次 `coreaudiod`，
+重开 Backseat，并检查 `Backseat Mic` 是否出现。
+
+```bash
+sudo bash scripts/install-audio-selfheal.sh
+```
+
+安装后：
+
+- 每次登录会自动执行一次（重启音频服务时声音会断一两秒，Backseat 会被重开一次）
+- 日志：`/var/log/backseat-audio-selfheal.log`
+- 卸载：
+
+```bash
+sudo launchctl bootout system/dev.backseat.audio-selfheal
+sudo rm /Library/LaunchDaemons/dev.backseat.audio-selfheal.plist /usr/local/libexec/backseat-audio-selfheal.sh
+```
+
 注意：
 
 - 微信输入法安装后，macOS 的输入法菜单和可信输入源列表可能要到**注销重登 / 重启**后才刷新；未刷新时微信的全局 Fn 语音只能把结果放进剪贴板。
