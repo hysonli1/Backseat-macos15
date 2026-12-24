@@ -138,7 +138,7 @@ private fun HomePreviewFrame(state: AppUiState, phrases: List<Phrase>, isDark: B
                         )
                     }
                     Spacer(Modifier.height(12.dp))
-                    HomeKeysSection(enabled = state.connected, onKey = {}, onText = {}, onOpenAllKeys = {})
+                    HomeKeysSection(enabled = state.connected, onKey = {}, onText = {})
                     Spacer(Modifier.height(16.dp))
                 }
                 HomeTalkBar(

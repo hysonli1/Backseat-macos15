@@ -114,6 +114,13 @@
 - 验证：`./gradlew :app:testDebugUnitTest` 通过（8 类 70 用例）；真机 smoke 通过；手机截图 `/private/tmp/phone-home-dark.png`。
 - 仍待对齐：iOS VoiceMode 有「电脑输入框」预览、常用键行、底部清空/发送；Android 更极简；iOS header 没有第二行额外入口；iOS 内嵌触控板无左右键/最近操作行（Android 保留）；iOS 设置是纯黑 grouped Form（Android 为圆角卡片）。
 
+### 第十波「所有按键」展开态对齐（方案 B）
+
+- **真实 iOS 参考**：截取 `/private/tmp/ios-allkeys.png`。iOS `AllKeysPanel` 不是全高 bottom sheet，而是浮在触控板上方、右下角的 4×3 小网格（回车/esc/tab/空格、方向键、句号、1/2/3），无标题/无分组/无「完成」；触发键是常用键行第 5 个键盘图标按钮（展开时橙色填充），点外面收起，面板可连续点。
+- **Android 方案 B**：`HomeKeysSection` 移除「按键」标题行与小胶囊，常用键行改为 5 个紧凑键帽：`， / ⌘⏎ / 换行 / 退格 / 键盘图标（所有按键）`。最后一键用 `DropdownMenu` 弹出浮动面板（圆角 26dp、阴影、无标题）：前 3 行 = iOS 12 键；分隔线后两行保留 Android 额外 6 键（Shift+Tab、⌘A、⌘C、⌘V、⌃C、4）。去掉了全高 `ModalBottomSheet`/`HomeAllKeysSheet` 路径。
+- **验证（Xiaomi 23078RKD5C / Android 16，深色）**：旧构建 307f81b 已先确认工作树干净并推送；新构建安装后截图 `/private/tmp/phone-allkeys-open.png` 显示 5 键行、橙色高亮键盘键、浮动 4 列面板 + 额外两行；点外面收起（首次 tap 偶发丢失是设备/ADB 渲染问题，第二次生效）；`./gradlew :app:testDebugUnitTest` 70 用例通过；手机 smoke `--skip-install --walk-tabs` 通过。
+- 说明：为让小屏容纳 18 键，面板比 iOS 的 12 键高两行（用户选择的方案 B）；`shift-tab` 用 `⇧⇥` 文本；安全起见没有在 DSH 当前前台窗口实际发送按键。
+
 ### 尚未开始 / 下一步
 
 - 真机待验收：第四波平板双栏/旋转、极致语音模式入口与手势、三/四指触控、灵敏度/触觉实际效果、通知点击深链、应用图标；以及前几波待验收项（拖拽/缩放/惯性、逐键、输入框写回、短语发送、离线语音、麦克风测试录音、目标 App 切换、后台/息屏说话、通知内联动作、磁贴）。

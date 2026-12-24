@@ -133,7 +133,6 @@ internal fun CompactHomeContent(
     val inboxStore = rememberInboxStore()
     val inboxItems by inboxStore.items.collectAsStateWithLifecycle()
     var showPhraseEditor by rememberSaveable { mutableStateOf(false) }
-    var showAllKeys by rememberSaveable { mutableStateOf(false) }
     val port = remember(state.port) { state.port.toIntOrNull() ?: 8787 }
 
     Box(
@@ -207,7 +206,6 @@ internal fun CompactHomeContent(
                     enabled = state.connected,
                     onKey = onSendKey,
                     onText = onSendText,
-                    onOpenAllKeys = { showAllKeys = true },
                 )
                 if (phrases.isEmpty()) {
                     // 对齐 iOS：没有短语时隐藏短语区，触控板更宽松；但保留一个轻量添加入口，
@@ -236,13 +234,5 @@ internal fun CompactHomeContent(
 
     if (showPhraseEditor) {
         PhraseEditDialog(store = phraseStore, onDismiss = { showPhraseEditor = false })
-    }
-    if (showAllKeys) {
-        HomeAllKeysSheet(
-            enabled = state.connected,
-            onKey = onSendKey,
-            onText = onSendText,
-            onDismiss = { showAllKeys = false },
-        )
     }
 }

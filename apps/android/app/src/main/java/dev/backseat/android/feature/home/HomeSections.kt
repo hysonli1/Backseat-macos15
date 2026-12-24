@@ -1,6 +1,26 @@
 package dev.backseat.android.feature.home
 
 import androidx.compose.foundation.background
+import dev.backseat.android.feature.keys.KeyKind
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -229,59 +249,90 @@ internal fun HomePhraseCard(
 }
 
 /**
- * 常用键行（对齐 iOS 主屏按键行）+「所有按键」入口：
- * 复用 [QuickKeysBar]（， / ⌘⏎ / 换行 / 退格 / 回车）与完整的 [AllKeysPanel] 底部弹层。
+ * 常用键行 + iOS 风格的「所有按键」浮动展开面板（方案 B）。
+ *
+ * 对齐 iOS：
+ * - 这一行是 5 个键：逗号、⌘回车、换行、退格、键盘图标（所有按键）；展开时最后一键变成橙色填充；
+ * - 点击最后一键，弹出浮动的 4 列网格（不是全高 bottom sheet），没有标题/分组，点外面或再点一次收起；
+ * - 前 3 行严格对齐 iOS 的 12 个隐藏键（回车/esc/tab/空格、方向、句号、1/2/3）；
+ * - Android 额外的 6 个键（Shift+Tab、⌘A/C/V、⌃C、4）用分隔线放在下面两行，避免功能丢失。
  */
+private val IOS_FLOATING_KEYS = listOf(
+    KeyKind.ENTER, KeyKind.ESC, KeyKind.TAB, KeyKind.SPACE,
+    KeyKind.UP, KeyKind.DOWN, KeyKind.LEFT, KeyKind.RIGHT,
+    KeyKind.PERIOD, KeyKind.ONE, KeyKind.TWO, KeyKind.THREE,
+)
+
+private val ANDROID_EXTRA_FLOATING_KEYS = listOf(
+    KeyKind.SHIFT_TAB, KeyKind.CMD_A, KeyKind.CMD_C, KeyKind.CMD_V,
+    KeyKind.CTRL_C, KeyKind.FOUR,
+)
+
+private val QUICK_KEYS_WITH_MORE = listOf(
+    KeyKind.COMMA, KeyKind.CMD_ENTER, KeyKind.SHIFT_ENTER, KeyKind.BACKSPACE,
+)
+
 @Composable
 internal fun HomeKeysSection(
     enabled: Boolean,
     onKey: (String) -> Unit,
     onText: (String) -> Unit,
-    onOpenAllKeys: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var showAllKeys by rememberSaveable { mutableStateOf(false) }
     val colors = MaterialTheme.backseatColors
-    Column(modifier = modifier.fillMaxWidth()) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(34.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = "按键",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.textSoft,
-                modifier = Modifier.semantics { heading() },
-            )
-            Spacer(Modifier.weight(1f))
-            Surface(
-                onClick = onOpenAllKeys,
-                shape = CircleShape,
-                color = colors.raised,
-                contentColor = colors.text,
-                modifier = Modifier.height(30.dp),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            QUICK_KEYS_WITH_MORE.forEach { kind ->
+                CompactKeyCap(
+                    kind = kind,
+                    enabled = enabled,
+                    onClick = { kind.action.dispatch(onKey = onKey, onText = onText) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Box(modifier = Modifier.weight(1f)) {
+                Surface(
+                    onClick = { showAllKeys = !showAllKeys },
+                    enabled = enabled,
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (showAllKeys) colors.accentFill else colors.key,
+                    contentColor = if (showAllKeys) Color.White else colors.text,
+                    border = BorderStroke(1.dp, colors.raisedLine),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .semantics {
+                            contentDescription = "所有按键"
+                            role = Role.Button
+                            stateDescription = if (showAllKeys) "已展开" else "已收起"
+                        },
                 ) {
-                    Text(
-                        text = "所有按键",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        KeyboardGlyph(
+                            modifier = Modifier.size(24.dp),
+                            color = if (showAllKeys) Color.White else colors.text,
+                        )
+                    }
+                }
+                DropdownMenu(
+                    expanded = showAllKeys,
+                    onDismissRequest = { showAllKeys = false },
+                    offset = DpOffset(0.dp, (-6).dp),
+                    shape = RoundedCornerShape(26.dp),
+                    containerColor = colors.card,
+                    border = BorderStroke(0.5.dp, colors.line),
+                    shadowElevation = 8.dp,
+                    tonalElevation = 0.dp,
+                ) {
+                    CompactAllKeysGrid(enabled = enabled, onKey = onKey, onText = onText)
                 }
             }
         }
-        QuickKeysBar(
-            onAction = { action -> action.dispatch(onKey = onKey, onText = onText) },
-            enabled = enabled,
-        )
         if (!enabled) {
-            Spacer(Modifier.height(4.dp))
             Text(
                 text = "连接 Mac 后才能发送按键。",
                 style = MaterialTheme.typography.labelSmall,
@@ -291,66 +342,125 @@ internal fun HomeKeysSection(
     }
 }
 
-/**
- * 「所有按键」底部弹层：完整的 [AllKeysPanel]（分组网格，全部键都走 /api/key 或 /api/prompt）。
- * 面板保持打开，可以连续点；点「完成」、下拉或点外面收起。
- */
-@OptIn(ExperimentalMaterial3Api::class)
+/** 浮动面板内容：4 列网格；前 12 键对齐 iOS，分隔线后是 Android 额外 6 键。 */
 @Composable
-internal fun HomeAllKeysSheet(
+private fun CompactAllKeysGrid(
     enabled: Boolean,
     onKey: (String) -> Unit,
     onText: (String) -> Unit,
-    onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
+    val colors = MaterialTheme.backseatColors
+    val rows = IOS_FLOATING_KEYS.chunked(4) + ANDROID_EXTRA_FLOATING_KEYS.chunked(4)
+    Column(
+        modifier = Modifier
+            .width(224.dp)
+            .padding(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-        ) {
+        rows.forEachIndexed { index, keys ->
+            if (index == 3) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(colors.line),
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    text = "所有按键",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.semantics { heading() },
-                )
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = onDismiss) { Text("完成") }
-            }
-            Spacer(Modifier.height(4.dp))
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                AllKeysPanel(
-                    onKey = onKey,
-                    onText = onText,
-                    enabled = enabled,
-                    columns = 4,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = if (enabled) {
-                        "点按即发送到 Mac；面板保持打开，可以连续按。下拉或点外面收起。"
-                    } else {
-                        "连接 Mac 后才能发送按键。"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                keys.forEach { kind ->
+                    CompactKeyCap(
+                        kind = kind,
+                        enabled = enabled,
+                        onClick = { kind.action.dispatch(onKey = onKey, onText = onText) },
+                        modifier = Modifier.weight(1f),
+                        height = 48.dp,
+                    )
+                }
+                repeat(4 - keys.size) { Spacer(Modifier.weight(1f)) }
             }
         }
+    }
+}
+
+/** 紧凑键帽：无说明小字，与 iOS 所有按键面板一致；用 symbol 来展示。 */
+@Composable
+private fun CompactKeyCap(
+    kind: KeyKind,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    height: androidx.compose.ui.unit.Dp = 56.dp,
+) {
+    val colors = MaterialTheme.backseatColors
+    val label = compactKeyLabel(kind)
+    val fontSize = when {
+        label == "换行" || label == "⌘⏎" -> 14.sp
+        label.length <= 1 -> 21.sp
+        label.length == 2 -> 14.sp
+        else -> 12.sp
+    }
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(12.dp),
+        color = colors.key,
+        contentColor = colors.text,
+        border = BorderStroke(1.dp, colors.raisedLine),
+        modifier = modifier
+            .height(height)
+            .semantics {
+                contentDescription = kind.accessibilityLabel
+                role = Role.Button
+            },
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                fontSize = fontSize,
+                fontWeight = FontWeight.SemiBold,
+                color = if (enabled) colors.text else colors.text3,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+private fun compactKeyLabel(kind: KeyKind): String = when (kind) {
+    KeyKind.ENTER -> "↩"
+    KeyKind.CMD_ENTER -> "⌘⏎"
+    KeyKind.SHIFT_ENTER -> "换行"
+    KeyKind.TAB -> "⇥"
+    KeyKind.SHIFT_TAB -> "⇧⇥"
+    KeyKind.SPACE -> "␣"
+    else -> kind.symbol
+}
+
+@Composable
+private fun KeyboardGlyph(modifier: Modifier = Modifier, color: Color) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = w * 0.085f, cap = StrokeCap.Round)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.08f, h * 0.22f),
+            size = Size(w * 0.84f, h * 0.56f),
+            cornerRadius = CornerRadius(w * 0.11f, w * 0.11f),
+            style = stroke,
+        )
+        val dotR = w * 0.045f
+        for (i in 0..2) {
+            drawCircle(color, dotR, Offset(w * (0.29f + i * 0.21f), h * 0.42f))
+        }
+        drawLine(
+            color = color,
+            start = Offset(w * 0.32f, h * 0.63f),
+            end = Offset(w * 0.68f, h * 0.63f),
+            strokeWidth = stroke.width,
+            cap = StrokeCap.Round,
+        )
     }
 }
