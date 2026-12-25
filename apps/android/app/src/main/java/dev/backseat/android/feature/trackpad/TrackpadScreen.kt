@@ -315,7 +315,7 @@ fun TrackpadScreen(
                         Modifier
                     },
                 ),
-            contentAlignment = Alignment.Center,
+            contentAlignment = if (embedded) Alignment.TopStart else Alignment.Center,
         ) {
             val dotColor = if (embedded) {
                 colors.padDot
@@ -337,7 +337,7 @@ fun TrackpadScreen(
             }
             Column(
                 modifier = Modifier.padding(if (embedded) 12.dp else 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                horizontalAlignment = if (embedded) Alignment.Start else Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(if (embedded) 3.dp else 6.dp),
             ) {
                 Text(
@@ -353,18 +353,18 @@ fun TrackpadScreen(
                         MaterialTheme.colorScheme.error
                     },
                 )
-                val hintText = padHintText(embedded, enabled, wsReady, settingsState)
-                if (hintText.isNotBlank()) {
+                if (embedded) {
+                    if (enabled) {
+                        EmbeddedTrackpadHints(settingsState)
+                    }
+                } else {
+                    val hintText = padHintText(false, enabled, wsReady, settingsState)
                     Text(
                         text = hintText,
-                        style = if (embedded) {
-                            MaterialTheme.typography.bodySmall
-                        } else {
-                            MaterialTheme.typography.bodyMedium
-                        },
-                        color = if (embedded) colors.text3 else MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
-                        lineHeight = if (embedded) 17.sp else 22.sp,
+                        lineHeight = 22.sp,
                     )
                 }
                 if (enabled && !wsReady) {
@@ -376,7 +376,7 @@ fun TrackpadScreen(
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
-                        textAlign = TextAlign.Center,
+                        textAlign = if (embedded) TextAlign.Start else TextAlign.Center,
                     )
                 }
             }
@@ -506,7 +506,48 @@ private fun compactSocketStatusText(state: InputSocketState, httpPort: Int, enab
     }
 }
 
-/** 触控区中央的手势提示：嵌入卡片用精简版，全屏沿用原来的详细说明。 */
+
+/**
+ * 主屏内嵌触控板的手势速查表（方案 A）：按手指数四行、左对齐、固定标签列。
+ * 手势名称用更淡的 text3，功能文字用 text2；全屏触控板仍使用 [padHintText] 的详细说明。
+ */
+@Composable
+private fun EmbeddedTrackpadHints(
+    settings: AppSettingsState,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.backseatColors
+    val rows = listOf(
+        "单指" to "移动 / 单击 / 长按拖动",
+        "双指" to "滚动 / 捏合 / 轻点右键",
+        "三指" to settings.threeFingerAction.label,
+        "四指" to settings.fourFingerAction.label,
+    )
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        rows.forEach { (label, action) ->
+            Row(verticalAlignment = Alignment.Top) {
+                Text(
+                    text = label,
+                    color = colors.text3,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.width(38.dp),
+                )
+                Text(
+                    text = action,
+                    color = colors.text2,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+            }
+        }
+    }
+}
+
+/** 全屏触控板的详细手势说明（主屏嵌入卡片用 [EmbeddedTrackpadHints]）。 */
 private fun padHintText(
     embedded: Boolean,
     enabled: Boolean,
@@ -514,18 +555,6 @@ private fun padHintText(
     settings: AppSettingsState,
 ): String {
     if (!enabled) return "先配对并连接 Mac，再使用触控板"
-    if (embedded) {
-        // 每个功能单独一行，方便一眼扫完；全屏触控板仍用原来的详细说明。
-        return buildString {
-            appendLine("单指移动")
-            appendLine("轻点单击")
-            appendLine("双指滚动 / 捏合缩放")
-            appendLine("双指轻点右键")
-            appendLine("长按拖动")
-            append("三指轻扫：${settings.threeFingerAction.label}\n")
-            append("四指轻扫：${settings.fourFingerAction.label}")
-        }
-    }
     return if (wsReady) {
         "单指移动指针，轻点单击\n按住 0.45 秒后拖动 = 拖拽\n两指滑动滚动，捏合缩放\n两指轻点 = 右键\n" +
             "三指轻扫：${settings.threeFingerAction.label}\n四指轻扫：${settings.fourFingerAction.label}"

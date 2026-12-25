@@ -515,3 +515,15 @@ apps/android/app/src/main/java/dev/backseat/android/
 - **设置页文字**：`IosSettingsSection` footer 颜色从 `text2` 降到 `text3`、字号 13→12sp；上一波已缩短的 footer 保留，整体更不抢主体。
 - **按钮文字加粗**：按键键帽的 caption 增加 SemiBold；快捷短语「管理」、短语页「＋ 添加短语」加粗为 SemiBold；其他原本已 SemiBold/Bold 的按钮（切换模式、全屏、按住说话）保持不变。
 - **真机截图**：主屏 `/private/tmp/home-text-trim2.png`（按钮变高、触控板一行一项、无底部空闲提示）；设置页 `/private/tmp/settings-footer-trim.png`（footer 更淡更小）；震动记录见 `dumpsys vibrator_manager`（14:50:22.553 设备时钟，约等于主机 14:50:17.5 落指时刻）。
+
+
+### 第三十波 主屏触控板提示改方案 A（2026-12-25 14:56）
+
+- 用户从三方案中选择 **方案 A：按手指数四行、左对齐、固定标签列**。
+- `TrackpadScreen` 嵌入模式：新增 `EmbeddedTrackpadHints`；内嵌 Box 内容对齐从 `Center` 改为 `TopStart`；提示块位于触控区左上角，标题「在此滑动」+ 四行：
+  - 单指  移动 / 单击 / 长按拖动
+  - 双指  滚动 / 捏合 / 轻点右键
+  - 三指  切换桌面与调度中心
+  - 四指  关闭
+- 标签 `text3` 12sp Medium，动作 `text2` 12sp；行间距 3dp；三/四指动作仍读取当前设置。全屏触控板详细说明保留。
+- 真机截图 `/private/tmp/home-trackpad-optionA2.png`；`assembleDebug` 通过。
