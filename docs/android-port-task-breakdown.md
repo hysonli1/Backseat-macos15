@@ -527,3 +527,12 @@ apps/android/app/src/main/java/dev/backseat/android/
   - 四指  关闭
 - 标签 `text3` 12sp Medium，动作 `text2` 12sp；行间距 3dp；三/四指动作仍读取当前设置。全屏触控板详细说明保留。
 - 真机截图 `/private/tmp/home-trackpad-optionA2.png`；`assembleDebug` 通过。
+
+
+### 第三十一波 主屏说话条上移 + 工具键缩小 + 清空/发送圆钮 + 触控板居中（2026-12-25 15:02）
+
+- **主屏说话条**：去掉 `HomeTalkBar` 常驻状态文字行（不再显示「已发送 / 上滑取消 · 松手发送 / 语音」）；无权限时胶囊文案变「点击授权麦克风」，断开时「连接断开」；底部 padding 8→16dp，整体上移；胶囊 60dp 保持。
+- **工具键缩小约 15%**：`CompactKeyCap` 默认高度 52→44dp，键盘图标键 52→44dp、图标 24→20dp，字号 21/14→19/13sp，圆角 12→10dp，行间距 8→7dp。
+- **iOS 清空/发送圆钮**：`HomeTalkBar` 在 `hasDraft && !holding && !recording` 时显示左清空（红底 X）和右发送（绿底 ↑），52dp 圆形；`CompactHomeContent` 接 `vm.clearMacInput` / `vm.sendMacInput`；`HomePreviews` 传空回调。清空按钮真机点击后按钮消失、Mac 日志 `同步输入框（0 字）`；发送按钮未点（会向 DSH 当前输入框回车）。
+- **触控板提示**：方案 A 的提示块放回触控区中间（`contentAlignment = Center`），块内四行保持左对齐、固定标签列。
+- **真机截图**：空闲 `/private/tmp/home-buttons-idle.png`，草稿 `/private/tmp/home-buttons-draft2.png`；单测通过。

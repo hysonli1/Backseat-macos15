@@ -287,7 +287,7 @@ internal fun HomeKeysSection(
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             QUICK_KEYS_WITH_MORE.forEach { kind ->
                 CompactKeyCap(
@@ -301,8 +301,8 @@ internal fun HomeKeysSection(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .background(if (showAllKeys) colors.accentFill else colors.key)
                         .border(1.dp, colors.raisedLine, RoundedCornerShape(12.dp))
                         .combinedClickable(
@@ -323,7 +323,7 @@ internal fun HomeKeysSection(
                     contentAlignment = Alignment.Center,
                 ) {
                     KeyboardGlyph(
-                        modifier = Modifier.size(24.dp),
+                        modifier = Modifier.size(20.dp),
                         color = if (showAllKeys) Color.White else colors.text,
                     )
                 }
@@ -409,16 +409,16 @@ private fun CompactKeyCap(
     enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    height: androidx.compose.ui.unit.Dp = 52.dp,
+    height: androidx.compose.ui.unit.Dp = 44.dp,
 ) {
     val colors = MaterialTheme.backseatColors
     val label = compactKeyLabel(kind)
     val fontSize = when {
-        label == "esc" -> 15.sp
-        label == "换行" || label == "空格" || label == "⌘⏎" -> 14.sp
-        label.length <= 1 -> 21.sp
-        label.length == 2 -> 14.sp
-        else -> 13.sp
+        label == "esc" -> 13.sp
+        label == "换行" || label == "空格" || label == "⌘⏎" -> 13.sp
+        label.length <= 1 -> 19.sp
+        label.length == 2 -> 13.sp
+        else -> 12.sp
     }
     Surface(
         onClick = onClick,

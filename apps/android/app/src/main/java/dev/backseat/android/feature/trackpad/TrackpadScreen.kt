@@ -315,7 +315,7 @@ fun TrackpadScreen(
                         Modifier
                     },
                 ),
-            contentAlignment = if (embedded) Alignment.TopStart else Alignment.Center,
+            contentAlignment = Alignment.Center,
         ) {
             val dotColor = if (embedded) {
                 colors.padDot

@@ -95,6 +95,8 @@ fun CompactHomeScreen(
         onStartTalk = vm::startTalk,
         onStopTalk = vm::stopTalk,
         onCancelTalk = vm::cancelTalk,
+        onClearInput = vm::clearMacInput,
+        onSendInput = vm::sendMacInput,
         onSendKey = vm::sendKey,
         onSendText = { text -> vm.sendPrompt(text) },
         onSendPhrase = vm::sendPhrase,
@@ -119,6 +121,8 @@ internal fun CompactHomeContent(
     onStartTalk: () -> Unit,
     onStopTalk: () -> Unit,
     onCancelTalk: () -> Unit,
+    onClearInput: () -> Unit,
+    onSendInput: () -> Unit,
     onSendKey: (String) -> Unit,
     onSendText: (String) -> Unit,
     onSendPhrase: (String) -> Unit,
@@ -221,6 +225,8 @@ internal fun CompactHomeContent(
                 onStartTalk = onStartTalk,
                 onStopTalk = onStopTalk,
                 onCancelTalk = onCancelTalk,
+                onClearInput = onClearInput,
+                onSendInput = onSendInput,
             )
         }
 
