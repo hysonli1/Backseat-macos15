@@ -149,14 +149,16 @@ private fun RecordingOverlayContent(gesture: TalkGestureState) {
                 )
             }
 
-            Spacer(Modifier.height(if (compact) 6.dp else 16.dp))
-            Text(
-                text = if (cancelling) "松开手指，取消并删掉这一轮的字" else "正在听，文字会进入电脑输入框",
-                color = Color(0xFFC9C9CF),
-                fontSize = hintSize,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = hintPadding),
-            )
+            if (cancelling) {
+                Spacer(Modifier.height(if (compact) 6.dp else 16.dp))
+                Text(
+                    text = "松开手指，取消并删掉这一轮的字",
+                    color = Color(0xFFC9C9CF),
+                    fontSize = hintSize,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = hintPadding),
+                )
+            }
 
             Spacer(Modifier.weight(1f))
 
@@ -221,7 +223,7 @@ private fun RecordingOverlayContent(gesture: TalkGestureState) {
                 )
                 Spacer(Modifier.height(bottomSpacing))
                 Text(
-                    text = if (cancelling) "滑回来继续说" else "文字进电脑输入框，点 ↑ 才发送",
+                    text = if (cancelling) "滑回来继续说" else "松手后文字进入电脑输入框",
                     color = Color(0xFF9A9AA2),
                     fontSize = bottomHintSize,
                     textAlign = TextAlign.Center,

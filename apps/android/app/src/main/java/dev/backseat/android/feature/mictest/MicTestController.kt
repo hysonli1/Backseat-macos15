@@ -87,7 +87,7 @@ data class MicTestState(
     /** 分片发送或 AudioRecord 读取的错误描述。 */
     val streamError: String? = null,
     /** 面向用户的状态文案。 */
-    val status: String = "点「开始测试」录音并发送到 Mac（和按住说话走同一套接口）",
+    val status: String = "点「开始测试」并对着手机说话",
     /** 当前错误（开始新一轮时清空）；最近一次错误也会保存在 [lastResult] 中。 */
     val error: String? = null,
     /** 进行中或最近一轮的会话 id。 */

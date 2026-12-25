@@ -67,6 +67,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -905,6 +907,7 @@ private fun TalkTab(
 ) {
     val phraseStore = rememberPhraseStore()
     val gesture = rememberTalkGestureState()
+    val haptic = LocalHapticFeedback.current
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -921,7 +924,10 @@ private fun TalkTab(
             val talkModifier = if (hasMicPermission) {
                 Modifier.talkGesture(
                     state = gesture,
-                    onStart = vm::startTalk,
+                    onStart = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        vm.startTalk()
+                    },
                     onEnd = { cancelled ->
                         if (cancelled) vm.cancelTalk() else vm.stopTalk()
                     },
@@ -1121,8 +1127,7 @@ private fun SettingsTab(
 
             IosSettingsSection(
                 title = "目标应用",
-                footer = "默认跟随前台：Mac 上哪个应用在最前面，文字就输到哪个，Claude、Codex、Cursor、终端都可以。" +
-                    "选定某个应用后，即使它不在最前面，也会先切过去再输入。",
+                footer = "默认跟随 Mac 前台应用；选定后优先输入到该应用。",
             ) {
                 TargetPickerMenu(
                     api = vm.api,
@@ -1164,7 +1169,7 @@ private fun SettingsTab(
 
             IosSettingsSection(
                 title = "离开电脑模式",
-                footer = "把 Claude Code 审批推到手机；关闭交给 Mac。",
+                footer = "审批推到手机；关闭则在 Mac 处理。",
             ) {
                 IosSettingsSwitchRow(
                     title = "离开电脑模式",
@@ -1175,7 +1180,7 @@ private fun SettingsTab(
 
             IosSettingsSection(
                 title = "工具",
-                footer = "测试会真的把结果输入 Mac；请先确认当前前台应用。",
+                footer = "测试会把声音写入 Mac 当前输入框。",
             ) {
                 IosSettingsRow(
                     title = "麦克风测试",
@@ -1184,7 +1189,7 @@ private fun SettingsTab(
             }
 
             IosSettingsSection(
-                footer = "局域网明文 HTTP；只在家里的 Wi-Fi 或可信 VPN 使用，不要把 8787/8788 暴露到公网。",
+                footer = "局域网明文 HTTP；仅用于可信 Wi-Fi / VPN，勿暴露公网。",
             ) {
                 IosSettingsRow(
                     title = "解除配对",
@@ -1195,7 +1200,7 @@ private fun SettingsTab(
             }
 
             Text(
-                "Backseat Android 0.2.0 · 麦克风 16 kHz PCM · 触控板 WebSocket 8788（断线自动回退 HTTP）",
+                "Backseat Android 0.2.0",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.text3,
                 modifier = Modifier

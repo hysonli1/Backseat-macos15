@@ -171,13 +171,13 @@ internal fun VoiceTalkButtonVisual(
             VoiceButtonVisual.Holding -> HoldingContent(
                 elapsedSeconds = elapsedSeconds,
                 title = "松开 结束",
-                subtitle = "上滑取消 · 松手发送到 Mac",
+                subtitle = "上滑取消",
             )
 
             VoiceButtonVisual.CancelArmed -> ButtonMessage(
                 icon = { XGlyph(color = colors.dangerText, modifier = Modifier.size(36.dp)) },
                 title = "松开 取消",
-                hint = "手指在上方 · 滑回按钮可继续说话",
+                hint = "滑回来继续说话",
                 titleColor = colors.dangerText,
                 hintColor = colors.text2,
                 titleSize = 28.sp,

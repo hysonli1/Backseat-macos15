@@ -183,7 +183,7 @@ fun MicTestContent(
                 Spacer(Modifier.height(4.dp))
             }
             Text(
-                "检查手机是否在收音、Mac 是否在收。测试和「按住说话」走同一套 /api/mic 接口，会真的把声音写进 Mac 当前输入框。",
+                "测试会把声音写入 Mac 当前输入框。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -211,7 +211,7 @@ fun MicTestContent(
             Spacer(Modifier.height(16.dp))
 
             Text(
-                "说明：本页复用 VoiceSession 的 16 kHz 单声道 PCM、64ms 分片上传；ime 模式由 Mac 语音输入法直接上屏、不回传文字（显示「已完成」即已发送），apple 模式显示 Mac 识别结果。离开本页会自动取消正在进行的测试。",
+                "ime 模式由 Mac 输入法直接上屏；离开本页会取消本轮测试。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -228,12 +228,14 @@ private fun PermissionCard(hasPermission: Boolean) {
                 Column(Modifier.weight(1f)) {
                     Text("麦克风权限", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(2.dp))
-                    Text(
-                        if (hasPermission) "已授权（RECORD_AUDIO）" else "未授权：需要录音权限才能测试",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (hasPermission) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    if (!hasPermission) {
+                        Text(
+                            "需要录音权限才能测试",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
                 Text(
                     if (hasPermission) "已授权" else "未授权",
@@ -492,7 +494,7 @@ private fun LastResultCard(state: MicTestState) {
             if (last == null) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "还没有测试记录。点「开始测试」后，这里会显示 Mac 使用的 engine、识别文字（apple 模式）、耗时和错误。",
+                    "还没有测试记录。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

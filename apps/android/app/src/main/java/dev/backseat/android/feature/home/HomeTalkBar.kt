@@ -97,7 +97,7 @@ internal fun HomeTalkBar(
         }
         holding || recording -> {
             val base = state.status.ifBlank { if (finalizing) "正在发送…" else "正在说话…" }
-            statusText = if (holding) "$base · 松手发送，上滑取消" else base
+            statusText = base
             statusColor = if (finalizing) colors.textSoft else colors.accent
         }
         !hasMicPermission -> {
@@ -121,7 +121,7 @@ internal fun HomeTalkBar(
             statusColor = colors.textSoft
         }
         else -> {
-            statusText = "上滑取消 · 松手发送"
+            statusText = ""
             statusColor = colors.text2
         }
     }
@@ -138,7 +138,10 @@ internal fun HomeTalkBar(
         Modifier
             .talkGesture(
                 state = gesture,
-                onStart = onStartTalk,
+                onStart = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onStartTalk()
+                },
                 onEnd = { cancelled -> if (cancelled) onCancelTalk() else onStopTalk() },
                 onCancelArmedChanged = { armed ->
                     haptic.performHapticFeedback(
@@ -176,14 +179,7 @@ internal fun HomeTalkBar(
             .padding(horizontal = 16.dp)
             .padding(top = 4.dp, bottom = 8.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "语音",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.text2,
-            )
-            Spacer(Modifier.width(8.dp))
+        if (statusText.isNotBlank()) {
             Text(
                 text = statusText,
                 style = MaterialTheme.typography.bodySmall,
@@ -191,11 +187,11 @@ internal fun HomeTalkBar(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
                     .semantics { liveRegion = LiveRegionMode.Polite },
             )
+            Spacer(Modifier.height(5.dp))
         }
-        Spacer(Modifier.height(5.dp))
         Box(
             modifier = Modifier
                 .fillMaxWidth()

@@ -85,7 +85,7 @@ internal fun PhraseSettingsPage(
         ) {
             Column(Modifier.widthIn(max = 640.dp).fillMaxWidth()) {
                 IosSettingsSection(
-                    footer = "默认都不显示，打开开关的才会出现在主屏。点文字直接改；拖右边的把手调整顺序。",
+                    footer = "打开开关才显示在主屏；拖右侧把手排序。",
                 ) {
                     if (phrases.isEmpty()) {
                         Box(

@@ -109,8 +109,7 @@ fun SettingsControlsSection(
 ) {
     IosSettingsSection(
         title = "触控板",
-        footer = "默认和 MacBook 一样：三指左右切换桌面和全屏应用，上扫打开调度中心，下扫显示当前应用的窗口；" +
-            "四指不使用。也可以把任意一个改成「前进 / 后退」（左右轻扫）。",
+        footer = "三指切换桌面与调度中心，四指默认关闭；可改为前进/后退。",
         modifier = modifier,
     ) {
         SensitivityRow(

@@ -216,13 +216,15 @@ internal fun VoiceCancelZoneVisual(
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = if (armed) "滑回按钮可以继续说话" else "已上滑 ${(clamped * 100).roundToInt()}%",
-                color = if (armed) colors.text2 else colors.text3,
-                fontSize = 13.sp,
-                textAlign = TextAlign.Center,
-            )
+            if (armed) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "滑回按钮可以继续说话",
+                    color = colors.text2,
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center,
+                )
+            }
             Spacer(Modifier.height(10.dp))
             LinearProgressIndicator(
                 progress = { clamped },

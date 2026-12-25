@@ -353,17 +353,20 @@ fun TrackpadScreen(
                         MaterialTheme.colorScheme.error
                     },
                 )
-                Text(
-                    text = padHintText(embedded, enabled, wsReady, settingsState),
-                    style = if (embedded) {
-                        MaterialTheme.typography.bodySmall
-                    } else {
-                        MaterialTheme.typography.bodyMedium
-                    },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    lineHeight = if (embedded) 17.sp else 22.sp,
-                )
+                val hintText = padHintText(embedded, enabled, wsReady, settingsState)
+                if (hintText.isNotBlank()) {
+                    Text(
+                        text = hintText,
+                        style = if (embedded) {
+                            MaterialTheme.typography.bodySmall
+                        } else {
+                            MaterialTheme.typography.bodyMedium
+                        },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        lineHeight = if (embedded) 17.sp else 22.sp,
+                    )
+                }
                 if (enabled && !wsReady) {
                     Text(
                         text = if (embedded) {
@@ -512,13 +515,8 @@ private fun padHintText(
 ): String {
     if (!enabled) return "先配对并连接 Mac，再使用触控板"
     if (embedded) {
-        return if (wsReady) {
-            "单指移动 · 轻点单击 · 双指轻点右键\n两指滚动 / 捏合缩放 · 按住 0.45 秒拖动 = 拖拽\n" +
-                "三指轻扫：${settings.threeFingerAction.label} · 四指轻扫：${settings.fourFingerAction.label}"
-        } else {
-            "单指移动 / 单击 · 双指滚动 · 双指轻点右键\n" +
-                "三指轻扫：${settings.threeFingerAction.label} · 四指轻扫：${settings.fourFingerAction.label}"
-        }
+        // 主屏内嵌卡片只保留「在此滑动」；手势说明收进全屏触控板，避免主屏文字过多。
+        return ""
     }
     return if (wsReady) {
         "单指移动指针，轻点单击\n按住 0.45 秒后拖动 = 拖拽\n两指滑动滚动，捏合缩放\n两指轻点 = 右键\n" +
