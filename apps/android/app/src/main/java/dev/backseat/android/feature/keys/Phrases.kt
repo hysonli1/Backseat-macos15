@@ -427,7 +427,10 @@ fun PhraseSection(
     title: String = "快捷短语",
     allowEditing: Boolean = true,
 ) {
-    val phrases by store.phrases.collectAsStateWithLifecycle()
+    val allPhrases by store.phrases.collectAsStateWithLifecycle()
+    val phrases = remember(allPhrases) {
+        allPhrases.filter { it.enabled && it.text.isNotBlank() }
+    }
     var showEditor by rememberSaveable { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Phrase?>(null) }
 

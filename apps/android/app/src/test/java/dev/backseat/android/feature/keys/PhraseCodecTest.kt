@@ -38,12 +38,21 @@ class PhraseCodecTest {
         assertEquals(2, array.length())
         for (i in 0 until array.length()) {
             val obj = array.getJSONObject(i)
-            assertEquals(setOf("id", "text"), obj.keys().asSequence().toSet())
+            assertEquals(setOf("id", "text", "enabled"), obj.keys().asSequence().toSet())
         }
         assertEquals("a", array.getJSONObject(0).getString("id"))
         assertEquals("first", array.getJSONObject(0).getString("text"))
         assertEquals("b", array.getJSONObject(1).getString("id"))
         assertEquals("second", array.getJSONObject(1).getString("text"))
+    }
+
+    @Test
+    fun `enabled defaults to true for legacy data and round trips`() {
+        val legacy = decodePhrases("""[{"id":"old","text":"旧短语"}]""")
+        assertEquals(true, legacy.single().enabled)
+
+        val phrases = listOf(Phrase("on", "显示", enabled = true), Phrase("off", "隐藏", enabled = false))
+        assertEquals(phrases, decodePhrases(encodePhrases(phrases)))
     }
 
     @Test

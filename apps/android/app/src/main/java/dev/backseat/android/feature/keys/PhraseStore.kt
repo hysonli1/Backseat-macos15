@@ -13,11 +13,13 @@ import java.util.UUID
  * 一条快捷短语。
  *
  * @property id 稳定标识（增删改、上下移动都按它找）；新短语用 UUID。
- * @property text 短语文字（保存时已去掉首尾空白）。
+ * @property text 短语文字（保存时已去掉首尾空白；编辑中的空行是临时草稿）。
+ * @property enabled 是否显示在主屏（对齐 iOS PhrasesSettings 的「显示」开关）；旧数据默认显示。
  */
 data class Phrase(
     val id: String,
     val text: String,
+    val enabled: Boolean = true,
 )
 
 /**
@@ -28,7 +30,12 @@ data class Phrase(
 fun encodePhrases(phrases: List<Phrase>): String {
     val array = JSONArray()
     phrases.forEach { phrase ->
-        array.put(JSONObject().put("id", phrase.id).put("text", phrase.text))
+        array.put(
+            JSONObject()
+                .put("id", phrase.id)
+                .put("text", phrase.text)
+                .put("enabled", phrase.enabled),
+        )
     }
     return array.toString()
 }
@@ -52,7 +59,8 @@ fun decodePhrases(raw: String?): List<Phrase> {
                     id = UUID.randomUUID().toString()
                     seen.add(id)
                 }
-                add(Phrase(id = id, text = text))
+                val enabled = if (item.has("enabled")) item.optBoolean("enabled", true) else true
+                add(Phrase(id = id, text = text, enabled = enabled))
             }
         }
     } catch (_: Exception) {
@@ -100,6 +108,44 @@ class PhraseStore(
         val phrase = Phrase(id = UUID.randomUUID().toString(), text = clean)
         synchronized(lock) { commit(_phrases.value + phrase) }
         return phrase
+    }
+
+    /**
+     * 追加一条空白短语（对齐 iOS「添加短语」：新行默认不显示，编辑中的空行允许保存）。
+     * 空文字条目不会出现在主屏，下次重启解码时会被清理；用于设置页的行内编辑草稿。
+     */
+    fun addEmpty(): Phrase {
+        val phrase = Phrase(id = UUID.randomUUID().toString(), text = "", enabled = false)
+        synchronized(lock) { commit(_phrases.value + phrase) }
+        return phrase
+    }
+
+    /** 行内编辑文字（允许空串，保留输入中的内容）；id 不存在返回 false。 */
+    fun setText(id: String, text: String): Boolean {
+        synchronized(lock) {
+            val current = _phrases.value
+            val index = current.indexOfFirst { it.id == id }
+            if (index < 0) return false
+            if (current[index].text == text) return true
+            val next = current.toMutableList()
+            next[index] = current[index].copy(text = text)
+            commit(next)
+        }
+        return true
+    }
+
+    /** 切换某条短语是否显示在主屏；id 不存在返回 false。 */
+    fun setEnabled(id: String, enabled: Boolean): Boolean {
+        synchronized(lock) {
+            val current = _phrases.value
+            val index = current.indexOfFirst { it.id == id }
+            if (index < 0) return false
+            if (current[index].enabled == enabled) return true
+            val next = current.toMutableList()
+            next[index] = current[index].copy(enabled = enabled)
+            commit(next)
+        }
+        return true
     }
 
     /** 修改 id 对应短语的文字；id 不存在或新文字为空时返回 false、不改动。 */
@@ -173,7 +219,7 @@ class PhraseStore(
                     id = UUID.randomUUID().toString()
                     seen.add(id)
                 }
-                Phrase(id = id, text = text)
+                Phrase(id = id, text = text, enabled = phrase.enabled)
             }
             commit(normalized)
         }

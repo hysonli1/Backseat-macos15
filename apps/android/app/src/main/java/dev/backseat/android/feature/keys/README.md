@@ -57,7 +57,7 @@ class PhraseStore(context: Context, prefsName: String = "backseat_phrases", stor
 @Composable fun rememberPhraseStore(): PhraseStore
 @Composable fun PhraseGrid(phrases, onPhrase: (String) -> Unit, modifier, enabled = true, columns = 2, onLongClick = null)
 @Composable fun PhraseBar(phrases, onPhrase: (String) -> Unit, modifier, enabled = true, onLongClick = null)
-@Composable fun PhraseEditDialog(store: PhraseStore, onDismiss: () -> Unit)
+@Composable fun PhraseEditDialog(store: PhraseStore, onDismiss: () -> Unit) // 全屏 iOS 风格管理页
 @Composable fun PhraseSection(store: PhraseStore, onPhrase: (String) -> Unit, modifier = Modifier,
     enabled: Boolean = true, title: String = "快捷短语", allowEditing: Boolean = true)
 
@@ -150,3 +150,9 @@ cd apps/android && ./gradlew :app:assembleDebug   # BUILD SUCCESSFUL
 纯逻辑用编译后的 class + JVM + org.json 跑过 26 项检查（不进仓库）：短语 JSON 往返（中文 / 引号 / 换行 / emoji）、
 损坏 / 空输入 → 空列表、缺 id / 重复 id / null / 空白文字修复、22 个键的键名都落在 Mac `Keyboard.keyCodes` 支持的
 基础键 + 修饰键内、必含键齐全、`dispatch` 把 20 个 SendKey 送 `onKey`、2 个 InsertText 送 `onText`、`MacInputUiState.busy`。
+
+
+### 2026-12-25：对齐 iOS PhrasesSettings 操作
+- `Phrase` 增加 `enabled`（旧数据默认 true）；主屏只显示 `enabled && text.isNotBlank()`。
+- 管理页每行：红色减号删除 / 行内编辑 / 显示开关 / 拖动把手排序；添加短语追加空行（默认隐藏）。
+- `PhraseStore.addEmpty()`、`setText()`、`setEnabled()`；空行在重启解码时会被清理。

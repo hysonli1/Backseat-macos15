@@ -1115,7 +1115,7 @@ private fun SettingsTab(
             IosSettingsSection(title = "快捷操作") {
                 IosSettingsRow(
                     title = "快捷短语",
-                    value = "${phrases.size} 条显示中",
+                    value = "${phrases.count { it.enabled && it.text.isNotBlank() }} 条显示中",
                     onClick = { showPhraseEditor = true },
                 )
             }

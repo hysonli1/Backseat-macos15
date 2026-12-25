@@ -128,7 +128,10 @@ internal fun CompactHomeContent(
     modifier: Modifier = Modifier,
 ) {
     val phraseStore = rememberPhraseStore()
-    val phrases by phraseStore.phrases.collectAsStateWithLifecycle()
+    val allPhrases by phraseStore.phrases.collectAsStateWithLifecycle()
+    val phrases = remember(allPhrases) {
+        allPhrases.filter { it.enabled && it.text.isNotBlank() }
+    }
     val inboxStore = rememberInboxStore()
     val inboxItems by inboxStore.items.collectAsStateWithLifecycle()
     var showPhraseEditor by rememberSaveable { mutableStateOf(false) }

@@ -458,3 +458,13 @@ apps/android/app/src/main/java/dev/backseat/android/
 - **麦克风测试页**：从 Material Scaffold + 左上「返回」文本改为 `CompactSubpage(title="麦克风测试", onBack=...)`（iOS 风格返回圆钮 + 居中标题），`MicTestScreen`/`MicTestContent` 新增 `showTitle` 参数并在宿主传 `false`，去掉重复标题。截图 `/private/tmp/settings-mictest-page2.png`。内容卡片仍保留 Android 工具页的 Material 卡片样式（iOS 没有对应页面）。
 - **版本 footer**：设置页底部由 `Backseat Android 0.1.0 原型` 更新为 `Backseat Android 0.2.0`。
 - **数据**：快捷短语页中有一条既有 `236206`（14:05 左右写入，不是本轮创建），未删除；本轮新增的临时「新短语」已删除。主题最终恢复为 DARK，target 恢复为空（跟随前台）。
+
+
+### 第二十四波 快捷短语操作方式对齐 iOS（2026-12-25 14:19）
+
+- **用户反馈**：添加短语里的操作方式与 iOS 不一致。对照 `PhrasesSettings`：iOS 一直处于编辑模式，每行是红色减号删除 + 行内 TextField + 隐藏 label 的「显示」开关 + 右侧拖动把手；底部「添加短语」追加空行；开关关闭的短语不出现在主屏。
+- **数据模型**：`Phrase` 新增 `enabled: Boolean = true`（旧 JSON 缺失时默认 true，保持已有短语可见）；`encodePhrases` 写 `enabled`，`decodePhrases` 读取默认 true；`PhraseCodecTest` 更新键集合并新增 legacy/enabled 往返测试。新增 `PhraseStore.addEmpty()`（空文字、默认 enabled=false 的编辑草稿）、`setText()`（允许编辑中空串）、`setEnabled()`；`replaceAll` 保留 enabled。
+- **页面操作**（`PhraseSettingsPage.kt` 重写）：行首红色减号删除；`BasicTextField` 行内实时写回；右侧 `Switch` 控制「显示」；最右 `≡` 拖动把手用 `detectDragGestures` 拖动，结束后按 56dp 行高计算目标索引并 `store.move(from,to)`；底部「＋ 添加短语」调用 `addEmpty()` 追加空行（不再插入「新短语」占位）。footer 对齐 iOS 文案。
+- **主屏过滤**：`CompactHomeContent`、`PhraseSection` 只展示 `enabled && text.isNotBlank()` 的短语；设置页「快捷短语」的「N 条显示中」只统计可见短语。
+- **真机验证**（手机竖屏）：空行新增截图 `/private/tmp/phrases-add-empty.png`；在空行输入 `testphrase`，store 显示 enabled=false；开关打开后 enabled=true；拖把手从第 2 行拖到第 1 行，store 顺序变为 testphrase/236206；红色减号删除临时短语，恢复只剩既有 236206；关闭 236206 显示后设置显示「0 条显示中」，重新打开后「1 条显示中」且主屏出现 236206。临时短语已删除，既有 236206 保持 enabled=true。
+- **说明**：空行草稿在内存/当前会话可编辑；重启时 `decodePhrases` 仍会跳过空文字，因此未填内容的空行不会长期保留（与旧解码清理策略一致）。iOS 的「恢复默认」未加（Android 没有默认短语集合）。
