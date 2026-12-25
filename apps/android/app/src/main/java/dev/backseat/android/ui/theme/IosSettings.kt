@@ -36,6 +36,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -214,12 +216,18 @@ fun IosPickerMenu(
     loadingLabel: String = "正在读取…",
     error: String? = null,
     onRetry: (() -> Unit)? = null,
+    menuWidth: Dp = 280.dp,
+    menuMaxHeight: Dp = 360.dp,
+    offsetX: Dp = 0.dp,
 ) {
     val colors = MaterialTheme.backseatColors
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
-        modifier = modifier.widthIn(min = 240.dp, max = 360.dp),
+        modifier = modifier
+            .width(menuWidth)
+            .heightIn(max = menuMaxHeight),
+        offset = DpOffset(offsetX, 0.dp),
         shape = RoundedCornerShape(14.dp),
         containerColor = colors.card,
         tonalElevation = 0.dp,

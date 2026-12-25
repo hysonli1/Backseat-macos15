@@ -76,6 +76,7 @@ fun MicTestScreen(
     port: Int,
     token: String,
     modifier: Modifier = Modifier,
+    showTitle: Boolean = true,
 ) {
     val context = LocalContext.current
     var hasPermission by remember {
@@ -107,6 +108,7 @@ fun MicTestScreen(
         hasPermission = hasPermission,
         onRequestPermission = { permissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
         modifier = modifier,
+        showTitle = showTitle,
     )
 }
 
@@ -129,6 +131,7 @@ fun MicTestScreen(
     hasPermission: Boolean,
     onRequestPermission: () -> Unit,
     modifier: Modifier = Modifier,
+    showTitle: Boolean = true,
 ) {
     val controller = remember(api, host, port, token) { MicTestController(api, host, port, token) }
     DisposableEffect(controller) {
@@ -146,6 +149,7 @@ fun MicTestScreen(
         onStart = controller::start,
         onStop = controller::stop,
         onCancel = controller::cancel,
+        showTitle = showTitle,
         modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()),
     )
 }
@@ -163,18 +167,21 @@ fun MicTestContent(
     onStop: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
+    showTitle: Boolean = true,
 ) {
     Column(
         modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
-            Text(
-                "麦克风测试",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.height(4.dp))
+            if (showTitle) {
+                Text(
+                    "麦克风测试",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(4.dp))
+            }
             Text(
                 "检查手机是否在收音、Mac 是否在收。测试和「按住说话」走同一套 /api/mic 接口，会真的把声音写进 Mac 当前输入框。",
                 style = MaterialTheme.typography.bodySmall,

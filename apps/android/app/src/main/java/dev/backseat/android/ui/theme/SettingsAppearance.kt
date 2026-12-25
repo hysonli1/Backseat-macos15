@@ -24,6 +24,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -31,6 +32,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -290,7 +293,15 @@ private fun ActionSelector(
 ) {
     val colors = MaterialTheme.backseatColors
     var expanded by remember { mutableStateOf(false) }
-    Box(modifier = modifier.fillMaxWidth()) {
+    var rowWidthPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val menuWidth = 280.dp
+    val offsetX = with(density) { maxOf(0.dp, rowWidthPx.toDp() - menuWidth) }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .onSizeChanged { rowWidthPx = it.width },
+    ) {
         IosSettingsRow(
             title = title,
             value = value.label,
@@ -306,6 +317,8 @@ private fun ActionSelector(
                 expanded = false
                 MultiFingerAction.entries.firstOrNull { it.name == key }?.let(onValueChange)
             },
+            menuWidth = menuWidth,
+            offsetX = offsetX,
         )
     }
 }

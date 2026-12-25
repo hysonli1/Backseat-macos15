@@ -449,3 +449,12 @@ apps/android/app/src/main/java/dev/backseat/android/
   - 三指菜单 `/private/tmp/settings-3finger-menu.png`：关闭 / 切换桌面与调度中心（✓）/ 前进后退，锚定在行下。
   - 快捷短语页 `/private/tmp/settings-phrases-page.png`：空态与「＋ 添加短语」；添加临时「新短语」后出现行内编辑/↑↓/删除，点删除恢复空态，返回设置正常。未留下测试短语。
 - **限制**：Android `Phrase` 暂无 iOS 的 enabled 字段，短语页先对齐全屏/行内编辑形式，尚未加「显示」开关；旧 `PhraseEditBody` 仍保留给预览/其他宿主。
+
+
+### 第二十三波 设置页逐项展开 UI 与相对位置检查（2026-12-25 14:11）
+
+- **逐项检查**（手机竖屏，Xiaomi 23078RKD5C / 480dpi）：外观三段胶囊（浅色/深色切换后已恢复深色）、快捷短语全屏页（新增/行内编辑/排序/删除/返回）、输入到 Picker、三指/四指 Picker、鼠标/滚动灵敏度滑杆、触觉反馈开关、连接状态、离开电脑模式开关、麦克风测试页、解除配对/安全说明/版本 footer。解除配对和离开电脑模式未实际点击（避免改用户连接/remote 状态）；外观切到浅色再切回深色。
+- **菜单相对位置修复**：`IosPickerMenu` 增加 `menuWidth`（默认 280dp）、`menuMaxHeight`（默认 360dp）和 `offsetX`；`ActionSelector` 与 `TargetPickerMenu` 通过 `onSizeChanged` 测量整行宽度，把菜单右缘对齐到行右缘（之前从行左边弹出并盖住标题栏）。`输入到` 菜单现在在行下方弹出、右对齐、最大高度 360dp 可滚动（11 项不再翻到屏幕顶部）。截图 `/private/tmp/settings-target-menu2.png`、`/private/tmp/settings-3finger-menu2.png`；四指菜单 `/private/tmp/settings-4finger-menu.png`。
+- **麦克风测试页**：从 Material Scaffold + 左上「返回」文本改为 `CompactSubpage(title="麦克风测试", onBack=...)`（iOS 风格返回圆钮 + 居中标题），`MicTestScreen`/`MicTestContent` 新增 `showTitle` 参数并在宿主传 `false`，去掉重复标题。截图 `/private/tmp/settings-mictest-page2.png`。内容卡片仍保留 Android 工具页的 Material 卡片样式（iOS 没有对应页面）。
+- **版本 footer**：设置页底部由 `Backseat Android 0.1.0 原型` 更新为 `Backseat Android 0.2.0`。
+- **数据**：快捷短语页中有一条既有 `236206`（14:05 左右写入，不是本轮创建），未删除；本轮新增的临时「新短语」已删除。主题最终恢复为 DARK，target 恢复为空（跟随前台）。

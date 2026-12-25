@@ -11,6 +11,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import dev.backseat.android.data.BackseatApi
 import dev.backseat.android.data.MacApp
 import dev.backseat.android.ui.theme.IosPickerMenu
@@ -48,6 +51,10 @@ fun TargetPickerMenu(
     var current by remember(currentTarget) { mutableStateOf(currentTarget) }
     var submitting by remember { mutableStateOf<String?>(null) }
     var submitError by remember { mutableStateOf<String?>(null) }
+    var rowWidthPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val menuWidth = 280.dp
+    val offsetX = with(density) { maxOf(0.dp, rowWidthPx.toDp() - menuWidth) }
 
     LaunchedEffect(host, port, token, refreshKey) {
         loading = true
@@ -103,7 +110,11 @@ fun TargetPickerMenu(
         }
     }
 
-    Box(modifier = modifier.fillMaxWidth()) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .onSizeChanged { rowWidthPx = it.width },
+    ) {
         IosSettingsRow(
             title = "输入到",
             value = if (submitting != null) "正在切换…" else currentLabel,
@@ -128,6 +139,8 @@ fun TargetPickerMenu(
                 submitError = null
                 refreshKey += 1
             },
+            menuWidth = menuWidth,
+            offsetX = offsetX,
         )
     }
 }

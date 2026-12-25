@@ -564,19 +564,10 @@ private fun MainScreen(
         }
 
         if (showMicTest) {
-            Scaffold(
-                modifier = Modifier.fillMaxSize(),
-                containerColor = MaterialTheme.colorScheme.background,
-                topBar = {
-                    TopAppBar(
-                        title = { Text("麦克风测试", fontWeight = FontWeight.Bold) },
-                        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-                        navigationIcon = {
-                            TextButton(onClick = { showMicTest = false }) { Text("返回") }
-                        },
-                    )
-                },
-            ) { padding ->
+            CompactSubpage(
+                title = "麦克风测试",
+                onBack = { showMicTest = false },
+            ) {
                 MicTestScreen(
                     api = vm.api,
                     host = state.host,
@@ -584,7 +575,8 @@ private fun MainScreen(
                     token = state.token,
                     hasPermission = hasMicPermission,
                     onRequestPermission = requestMicPermission,
-                    modifier = Modifier.padding(padding).fillMaxSize(),
+                    showTitle = false,
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
             return@BoxWithConstraints
@@ -1204,7 +1196,7 @@ private fun SettingsTab(
             }
 
             Text(
-                "Backseat Android 0.1.0 原型 · 麦克风 16 kHz PCM · 触控板 WebSocket 8788（断线自动回退 HTTP）",
+                "Backseat Android 0.2.0 · 麦克风 16 kHz PCM · 触控板 WebSocket 8788（断线自动回退 HTTP）",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.text3,
                 modifier = Modifier
