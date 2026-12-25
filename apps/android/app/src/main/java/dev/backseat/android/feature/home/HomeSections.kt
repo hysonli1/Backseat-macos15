@@ -211,7 +211,7 @@ internal fun HomePhraseCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 12.dp),
+                .padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -228,17 +228,17 @@ internal fun HomePhraseCard(
                 TextButton(
                     onClick = onManage,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier.height(36.dp),
+                    modifier = Modifier.height(32.dp),
                 ) {
                     Text("管理", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 }
             }
-            Spacer(Modifier.height(2.dp))
             PhraseGrid(
                 phrases = phrases,
                 onPhrase = onPhrase,
                 enabled = enabled,
                 columns = 2,
+                compact = true,
             )
             if (!enabled) {
                 Spacer(Modifier.height(6.dp))

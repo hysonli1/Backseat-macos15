@@ -536,3 +536,11 @@ apps/android/app/src/main/java/dev/backseat/android/
 - **iOS 清空/发送圆钮**：`HomeTalkBar` 在 `hasDraft && !holding && !recording` 时显示左清空（红底 X）和右发送（绿底 ↑），52dp 圆形；`CompactHomeContent` 接 `vm.clearMacInput` / `vm.sendMacInput`；`HomePreviews` 传空回调。清空按钮真机点击后按钮消失、Mac 日志 `同步输入框（0 字）`；发送按钮未点（会向 DSH 当前输入框回车）。
 - **触控板提示**：方案 A 的提示块放回触控区中间（`contentAlignment = Center`），块内四行保持左对齐、固定标签列。
 - **真机截图**：空闲 `/private/tmp/home-buttons-idle.png`，草稿 `/private/tmp/home-buttons-draft2.png`；单测通过。
+
+
+### 第三十二波 说话条继续上移 + 快捷短语卡片压缩（2026-12-25 15:05）
+
+- `HomeTalkBar` 底部 padding 16→28dp；真机 idle 胶囊 bounds `[48,2448][1172,2628]`，下方留白更大。
+- `HomePhraseCard` 压缩：卡片 padding top 4→2 / bottom 12→8dp；标题行「管理」按钮高度 36→32dp；去掉标题下 2dp spacer。
+- `PhraseGrid` / `PhraseChip` 增加 `compact` 选项（默认 false，主屏卡片传 true）：行/列间距 8→6dp、短语按钮最小高度 48→44dp、内边距 12/8→10/6dp、圆角 12→10dp；其他调用保持原尺寸。
+- 真机截图 `/private/tmp/home-raised-compact.png`；单测通过。

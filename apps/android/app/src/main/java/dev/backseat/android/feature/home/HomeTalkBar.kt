@@ -143,7 +143,7 @@ internal fun HomeTalkBar(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .padding(top = 4.dp, bottom = 16.dp),
+            .padding(top = 4.dp, bottom = 28.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),

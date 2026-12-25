@@ -88,17 +88,19 @@ fun PhraseGrid(
     enabled: Boolean = true,
     columns: Int = 2,
     onLongClick: ((Phrase) -> Unit)? = null,
+    compact: Boolean = false,
 ) {
     if (phrases.isEmpty()) return
     val safeColumns = columns.coerceIn(1, 4)
+    val gap = if (compact) 6.dp else 8.dp
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(gap),
     ) {
         phrases.chunked(safeColumns).forEach { rowPhrases ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(gap),
             ) {
                 rowPhrases.forEach { phrase ->
                     PhraseChip(
@@ -108,6 +110,7 @@ fun PhraseGrid(
                         enabled = enabled,
                         onLongClick = onLongClick?.let { callback -> { callback(phrase) } },
                         fillWidth = true,
+                        compact = compact,
                     )
                 }
                 repeat(safeColumns - rowPhrases.size) {
@@ -544,6 +547,7 @@ private fun PhraseChip(
     enabled: Boolean = true,
     onLongClick: (() -> Unit)? = null,
     fillWidth: Boolean = false,
+    compact: Boolean = false,
 ) {
     val container = if (enabled) {
         MaterialTheme.colorScheme.primaryContainer
@@ -557,13 +561,13 @@ private fun PhraseChip(
     }
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(if (compact) 10.dp else 12.dp),
         color = container,
         contentColor = content,
     ) {
         Row(
             modifier = Modifier
-                .heightIn(min = 48.dp)
+                .heightIn(min = if (compact) 44.dp else 48.dp)
                 .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier.widthIn(max = 240.dp))
                 .combinedClickable(
                     enabled = enabled,
@@ -573,7 +577,7 @@ private fun PhraseChip(
                     onLongClick = onLongClick,
                     onClick = onClick,
                 )
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = if (compact) 10.dp else 12.dp, vertical = if (compact) 6.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
