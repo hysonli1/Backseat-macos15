@@ -19,7 +19,7 @@ private val previewNoop: () -> Unit = {}
 
 /**
  * 浅色 · 待机：已连接、有权限、没有可显示的反馈。
- * 检查顶部「退出 / Mac 已连接 / 前台 App」、中间准备就绪提示、底部 52% 高的大按钮。
+ * 检查顶部「退出 / Mac 已连接 / 前台 App」、中间准备就绪提示、底部 36% 高（上限 300dp）的大按钮。
  */
 @Preview(name = "语音模式 · 浅色待机", showBackground = true, widthDp = 390, heightDp = 844)
 @Composable
@@ -138,7 +138,7 @@ private fun VoiceModeNeedsPermissionPreview() {
     }
 }
 
-/** 平板宽屏：左信息区 + 右大按钮两栏；按钮宽度上限 560dp 并居中。 */
+/** 平板宽屏：左信息区 + 右大按钮两栏；按钮最大 420dp × 300dp 并居中。 */
 @Preview(name = "语音模式 · 平板宽屏", showBackground = true, widthDp = 1100, heightDp = 720)
 @Composable
 private fun VoiceModeWidePreview() {

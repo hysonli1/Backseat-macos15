@@ -61,14 +61,26 @@ import dev.backseat.android.feature.talk.talkGesture
 import dev.backseat.android.ui.theme.backseatColors
 import kotlinx.coroutines.delay
 
-/** 宽屏（平板 / 横屏）断点：左信息区 + 右大按钮两栏；窄屏仍是一列，大按钮占底部 52% 高度。 */
+/** 宽屏（平板 / 横屏）断点：左信息区 + 右大按钮两栏；窄屏仍是一列。 */
 private val VoiceModeWideBreakpoint = 600.dp
 
-/** 窄屏下大按钮占可用高度的比例（验收要求至少 45%）。 */
-private const val CompactButtonHeightFraction = 0.52f
+/**
+ * 窄屏下大按钮占可用高度的比例。
+ *
+ * 之前 0.52 会让按钮在手机上接近半屏，按住时过于压迫、也容易误触底部「清空 / 发送」；
+ * 降到 0.36，并配合 [CompactButtonMaxHeight] 给输入框预览和取消区留出空间。
+ */
+private const val CompactButtonHeightFraction = 0.36f
 
-/** 宽屏下按钮最大宽度（再宽就居中留白，避免平板上出现巨型方按钮）。 */
-private val WideButtonMaxWidth = 560.dp
+/** 窄屏大按钮的最大高度：高屏手机上不再继续长成半屏。 */
+private val CompactButtonMaxHeight = 300.dp
+
+/** 窄屏大按钮的最小高度：矮屏手机仍保证按住区域。 */
+private val CompactButtonMinHeight = 220.dp
+
+/** 宽屏下按钮最大尺寸（再大就居中留白，避免平板上出现巨型按钮）。 */
+private val WideButtonMaxWidth = 420.dp
+private val WideButtonMaxHeight = 300.dp
 
 /**
  * Backseat「极致语音模式」全屏页面（Android 版 iOS `apps/Phone/VoiceMode.swift`）。
@@ -84,8 +96,8 @@ private val WideButtonMaxWidth = 560.dp
  * - 未连接 Mac / 正在收尾 / 外部开始录音时按住手势禁用（不会误开麦）；外部录音时点击按钮结束并发送。
  *
  * 布局：
- * - 宽 >= 600dp：顶部状态栏 + 左信息区 / 右大按钮（按钮占满高度，宽度上限 560dp）；
- * - 窄屏：顶部状态栏 + 中部信息/取消区 + 底部大按钮（高 = 可用高度 × 0.52，>= 45%）。
+ * - 宽 >= 600dp：顶部状态栏 + 左信息区 / 右大按钮（按钮居中，最大 420dp × 300dp）；
+ * - 窄屏：顶部状态栏 + 中部信息/取消区 + 底部大按钮（高 = 可用高度 × 0.36，220..300dp）。
  *
  * 主题：全部取 `MaterialTheme.backseatColors` / `MaterialTheme.colorScheme`，深色浅色都可读；
  * 不直接调用网络 / ViewModel，状态与回调全部由外部传入。
@@ -274,17 +286,20 @@ fun VoiceModeScreen(
                             onClearInput = { onClearInput(); inputRefreshTick++ },
                             modifier = Modifier
                                 .widthIn(max = WideButtonMaxWidth)
-                                .fillMaxSize(),
+                                .heightIn(max = WideButtonMaxHeight),
                         )
                     }
                 }
             }
         } else {
-            // 窄屏：大按钮固定占可用高度的 52%（>= 45%），其余给顶部状态和取消 / 反馈区。
+            // 窄屏：大按钮占可用高度 36%，并限制在 220..300dp；其余给顶部状态、输入框预览和取消 / 反馈区。
             val buttonHeight = if (maxHeight.value.isFinite()) {
-                maxHeight * CompactButtonHeightFraction
+                (maxHeight * CompactButtonHeightFraction).coerceIn(
+                    CompactButtonMinHeight,
+                    CompactButtonMaxHeight,
+                )
             } else {
-                360.dp
+                280.dp
             }
             Column(
                 modifier = contentModifier.padding(horizontal = 16.dp, vertical = 12.dp),

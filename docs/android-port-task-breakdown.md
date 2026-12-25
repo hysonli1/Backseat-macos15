@@ -404,3 +404,11 @@ apps/android/app/src/main/java/dev/backseat/android/
 - **接线**：`HomeTalkBar` 的 `gesture` 从内部 `rememberTalkGestureState()` 提升到 `CompactHomeContent`，由根 `Box` 最后绘制 `RecordingOverlay(gesture = talkGesture)`；宽屏 `TalkTab` 同样把 `gesture` 提升到外层 `Box` 并绘制遮罩。`HomePreviews` 传入自己的 `rememberTalkGestureState()`。
 - **真机验证**：手机 1220×2712 / 480dpi，ADB `input swipe` 长按 3s：遮罩出现，计时正常；上滑超过 150dp（450px）进入红色取消态（截图 `/private/tmp/overlay-armed.png`）；松手后状态「已取消」，没有向 Mac 发送；普通长按松手仍「已发送」。未处理的外部录音（读屏点按）不显示遮罩。
 - 备注：遮罩计时使用 `SystemClock.elapsedRealtime()`；波形为循环动画，未接入真实音频电平（与现有 VoiceMode 的 `VoiceWaveform` 一致）。
+
+
+### 第十九波 VoiceMode 按住按钮缩小（2026-12-25 13:43）
+
+- **用户真机反馈**：VoiceMode 按住按钮占的区域太大；触控板正常、设置页可以；通知和宽屏/平板尚未测试。
+- **调整**（`feature/voicemode/VoiceModeScreen.kt`）：窄屏大按钮高度比例从 `0.52` 降到 `0.36`，并限制在 `220..300dp`（高屏手机封顶 300dp）；宽屏按钮从「占满右列高、宽上限 560dp」改为居中、最大 `420dp × 300dp`。按钮内容、上滑取消区、清空/发送按钮、手势逻辑不变。
+- **真机验证**：手机 1220×2712 / 480dpi，VoiceMode 按钮 bounds `[48,1776][1172,2676]`（900px = 300dp）；按住截图 `/private/tmp/voice-resized-hold.png` 正常显示波形、计时、上滑取消区；上滑 150dp 后进入红色取消态 `/private/tmp/voice-resized-cancel.png`，松手回到 idle（content-desc「按住说话」），未向 Mac 发送。普通按住松手也正常回到 idle。
+- **备注**：预览卡片用 `weight(1f)` 吃掉按钮缩小后多出的高度，空输入框时显得较大；本次未改。未验证通知动作、宽屏/平板最新 UI；Mac 输入框「清空/发送」仍未真机点击验证（当前输入为空）。
