@@ -430,3 +430,22 @@ apps/android/app/src/main/java/dev/backseat/android/
 - **Mac 安装包**：`bash scripts/build-pkg.sh` 成功，重新生成 `build/Backseat.pkg`（960K），内含修复后的 `Backseat Mic` 驱动（构建产物与系统已安装驱动 SHA-256 一致：`af93b35d…`）；未重新安装系统包，当前系统驱动已是修复版。
 - **文档**：更新 `apps/android/README.md` 的「还没有做 / 待完善」为当前真实待办（通知/后台、平板、VoiceMode 发送、审批/收件箱 UI、签名等）。
 - **仍未验证**：通知内联动作、后台/息屏语音、平板横屏/宽屏、VoiceMode 发送按钮真实点击；release 未签名，暂不能直接安装。
+
+
+### 第二十二波 设置页选项展开形式对齐 iOS（2026-12-25 14:04）
+
+- **目标**：用户反馈设置页里各个选项的展开 UI 形式要和 iOS 对齐。对照 `apps/Phone/Panels.swift` 的 `SettingsPage` / `PhrasesSettings`：
+  - `输入到`、`三指轻扫`、`四指轻扫` 是 iOS Picker，行尾应为上下双箭头，点开是锚定菜单 + 当前项打勾；
+  - `快捷短语` 是 NavigationLink，点开是带返回圆钮的全屏管理页，而不是 Material 对话框。
+- **实现**：
+  - `ui/theme/IosSettings.kt` 新增 `IosRowChevron`、`IosPickerChevron`（Canvas 自绘上下双箭头）、`IosPickerOption`、`IosPickerMenu`（圆角 14dp 菜单、当前项 accent + ✓、加载/错误/重试）。
+  - `ActionSelector` 改用 `IosSettingsRow(chevron=Picker)` + `IosPickerMenu`，三/四指轻扫菜单统一为 iOS 形式。
+  - 新增 `feature/target/TargetPickerMenu.kt`：`输入到` 改为锚定 Picker 菜单，加载 Mac `/api/apps`，选择后调用 `/api/target`，保留「跟随 Mac 前台应用」；不再打开旧的 `TargetPickerDialog`（旧组件保留）。
+  - 新增 `feature/keys/PhraseSettingsPage.kt`：iOS 风格全屏页（`CompactSubpage` 返回圆钮 + 标题、`IosSettingsSection` 分组、行内 `BasicTextField` 编辑、↑↓ 排序、删除、添加短语）。`PhraseEditDialog` 改为全屏 `Dialog` 承载该页面，设置页与主屏「管理」共用。
+  - `SettingsTab` 的目标 App 回调改为 `onTargetChanged`，由 `MainActivity` 同步 `currentTarget` 和 `AppSettings.targetAppBundle`；移除旧的 `showTargetPicker` 状态/弹窗路径。
+- **真机验证**（手机竖屏，Xiaomi 23078RKD5C / 480dpi）：
+  - 设置首屏截图 `/private/tmp/settings-ios-menu-top.png`：输入到/三指/四指右侧均为上下双箭头。
+  - 输入到菜单 `/private/tmp/settings-target-menu.png`：11 项（跟随 + 10 个 App），当前项 accent + ✓；选择 `DSH NEXT` 后 `/api/apps.target` 变为 `ai.deepseek.dsh.desktop.next`、行内显示 DSH NEXT；再选回「跟随 Mac 前台应用」后 target 恢复为空。
+  - 三指菜单 `/private/tmp/settings-3finger-menu.png`：关闭 / 切换桌面与调度中心（✓）/ 前进后退，锚定在行下。
+  - 快捷短语页 `/private/tmp/settings-phrases-page.png`：空态与「＋ 添加短语」；添加临时「新短语」后出现行内编辑/↑↓/删除，点删除恢复空态，返回设置正常。未留下测试短语。
+- **限制**：Android `Phrase` 暂无 iOS 的 enabled 字段，短语页先对齐全屏/行内编辑形式，尚未加「显示」开关；旧 `PhraseEditBody` 仍保留给预览/其他宿主。

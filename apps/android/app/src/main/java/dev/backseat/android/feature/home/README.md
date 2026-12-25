@@ -44,7 +44,7 @@ imePadding() + navigationBarsPadding()`，不会被状态栏 / 导航栏 / IME �
 | 收件箱 | header「收件箱」胶囊（角标 = 队列数）、`InboxBanner` → `CompactHomePage.INBOX` 子页 | 原有 `InboxPanel`、`InboxBanner`、`rememberInboxStore` |
 | Mac 输入框同步 | header「Mac 输入框」胶囊 → `CompactHomePage.MAC_INPUT` 子页（滚动 + IME） | 原有 `MacInputSyncPanel` |
 | 设置（外观 / 灵敏度 / 触觉 / 三四指 / 目标 App / 离开电脑 / 麦克风测试 / 解除配对） | header「设置」胶囊 → `CompactHomePage.SETTINGS` 子页；目标 App 选择与麦克风测试仍走 MainScreen 原有弹窗 / 页面 | 原有 `SettingsTab`、`TargetPickerDialog`、`MicTestScreen` |
-| 快捷短语管理 / 编辑 | 短语卡「管理」或空态「添加快捷短语」→ `PhraseEditDialog`（添加 / 修改 / 删除 / 排序） | 原有 `PhraseStore`、`PhraseGrid`、`PhraseEditDialog` |
+| 快捷短语管理 / 编辑 | 短语卡「管理」或空态「添加快捷短语」→ `PhraseEditDialog`（全屏 iOS 风格管理页：行内编辑 / ↑↓ 排序 / 删除 / 添加） | 原有 `PhraseStore`、`PhraseGrid`、`PhraseEditDialog` |
 | 所有按键 | 常用键行右上方「所有按键」→ 底部弹层 `AllKeysPanel`（分组网格，可连续点） | 原有 `AllKeysPanel`、`QuickKeysBar`、`KeyCatalog` |
 | 内嵌 / 全屏触控板 | 首页卡片（可交互，含左 / 右键兜底）；卡片右上角「全屏」→ `CompactHomePage.TRACKPAD` 子页 | 原有 `TrackpadScreen`（`embedded = true` / `showHeader = false`） |
 | 按住说话 / 上滑取消 | 底部紧凑说话条 | 原有 `Modifier.talkGesture`、`TalkGestureState`、`rememberTalkGestureState`、`BackseatViewModel.startTalk/stopTalk/cancelTalk` |

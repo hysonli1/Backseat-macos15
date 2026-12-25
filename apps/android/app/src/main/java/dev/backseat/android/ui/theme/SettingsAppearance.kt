@@ -17,8 +17,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -282,7 +280,7 @@ private fun SensitivityRow(
     }
 }
 
-/** iOS 设置行式下拉选择：左边标题，右边当前值 + ▾；点击整行弹出菜单。 */
+/** iOS 设置行式下拉选择：左边标题，右边当前值 + 上下双箭头；点击整行弹出选择菜单。 */
 @Composable
 private fun ActionSelector(
     title: String,
@@ -293,57 +291,21 @@ private fun ActionSelector(
     val colors = MaterialTheme.backseatColors
     var expanded by remember { mutableStateOf(false) }
     Box(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 52.dp)
-                .clickable(role = Role.Button) { expanded = true }
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = title,
-                color = colors.text,
-                fontSize = 17.sp,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = value.label,
-                color = colors.text2,
-                fontSize = 17.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1.35f, fill = false),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text("▾", color = colors.text3, fontSize = 15.sp)
-        }
-        DropdownMenu(
+        IosSettingsRow(
+            title = title,
+            value = value.label,
+            onClick = { expanded = true },
+            chevron = IosRowChevron.Picker,
+        )
+        IosPickerMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            containerColor = colors.card,
-        ) {
-            MultiFingerAction.entries.forEach { action ->
-                val selected = action == value
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = action.label,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) colors.accent else colors.text,
-                        )
-                    },
-                    onClick = {
-                        expanded = false
-                        onValueChange(action)
-                    },
-                    trailingIcon = if (selected) {
-                        { Text("✓", color = colors.accent, fontWeight = FontWeight.Bold) }
-                    } else {
-                        null
-                    },
-                )
-            }
-        }
+            options = MultiFingerAction.entries.map { IosPickerOption(it.name, it.label) },
+            selectedKey = value.name,
+            onSelect = { key ->
+                expanded = false
+                MultiFingerAction.entries.firstOrNull { it.name == key }?.let(onValueChange)
+            },
+        )
     }
 }

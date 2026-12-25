@@ -94,6 +94,7 @@ import dev.backseat.android.feature.keys.rememberPhraseStore
 import dev.backseat.android.feature.mictest.MicTestScreen
 import dev.backseat.android.feature.notifications.BackseatNotifications
 import dev.backseat.android.feature.target.TargetPickerDialog
+import dev.backseat.android.feature.target.TargetPickerMenu
 import dev.backseat.android.feature.talk.rememberTalkGestureState
 import dev.backseat.android.feature.talk.RecordingOverlay
 import dev.backseat.android.feature.talk.talkGesture
@@ -444,7 +445,6 @@ private fun MainScreen(
     var compactPage by rememberSaveable { mutableStateOf(initialTab.toCompactHomePage()) }
     // 每个 tab 面板按固定 key 交给 SaveableStateHolder，切走再切回时恢复内部 rememberSaveable 状态。
     val paneStateHolder = rememberSaveableStateHolder()
-    var showTargetPicker by rememberSaveable { mutableStateOf(false) }
     var showMicTest by rememberSaveable { mutableStateOf(false) }
     var voiceMode by rememberSaveable { mutableStateOf(appSettings.snapshot().voiceMode) }
     var dismissedApprovalId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -563,22 +563,6 @@ private fun MainScreen(
             return@BoxWithConstraints
         }
 
-        if (showTargetPicker) {
-            TargetPickerDialog(
-                api = vm.api,
-                host = state.host,
-                port = port,
-                token = state.token,
-                currentTarget = currentTarget,
-                onSelected = { bundle, _ ->
-                    currentTarget = bundle
-                    appSettings.setTargetAppBundle(bundle)
-                    showTargetPicker = false
-                },
-                onDismiss = { showTargetPicker = false },
-            )
-        }
-
         if (showMicTest) {
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
@@ -628,7 +612,10 @@ private fun MainScreen(
                         state = state,
                         vm = vm,
                         currentTarget = currentTarget,
-                        onPickTarget = { showTargetPicker = true },
+                        onTargetChanged = { bundle ->
+                            currentTarget = bundle
+                            appSettings.setTargetAppBundle(bundle)
+                        },
                         onShowMicTest = { showMicTest = true },
                     )
                 }
@@ -708,7 +695,10 @@ private fun MainScreen(
                     hasMicPermission = hasMicPermission,
                     requestMicPermission = requestMicPermission,
                     currentTarget = currentTarget,
-                    onPickTarget = { showTargetPicker = true },
+                    onTargetChanged = { bundle ->
+                        currentTarget = bundle
+                        appSettings.setTargetAppBundle(bundle)
+                    },
                     onShowMicTest = { showMicTest = true },
                 )
             }
@@ -783,7 +773,7 @@ private fun MainTabContent(
     hasMicPermission: Boolean,
     requestMicPermission: () -> Unit,
     currentTarget: String,
-    onPickTarget: () -> Unit,
+    onTargetChanged: (String) -> Unit,
     onShowMicTest: () -> Unit,
 ) {
     when (tab) {
@@ -804,7 +794,7 @@ private fun MainTabContent(
             connected = state.connected,
             modifier = Modifier.fillMaxSize(),
         )
-        MainTab.SETTINGS -> SettingsTab(state, vm, currentTarget, onPickTarget, onShowMicTest)
+        MainTab.SETTINGS -> SettingsTab(state, vm, currentTarget, onTargetChanged, onShowMicTest)
     }
 }
 
@@ -1112,7 +1102,7 @@ private fun SettingsTab(
     state: AppUiState,
     vm: BackseatViewModel,
     currentTarget: String,
-    onPickTarget: () -> Unit,
+    onTargetChanged: (String) -> Unit,
     onShowMicTest: () -> Unit,
 ) {
     val appSettings = rememberAppSettings()
@@ -1143,10 +1133,13 @@ private fun SettingsTab(
                 footer = "默认跟随前台：Mac 上哪个应用在最前面，文字就输到哪个，Claude、Codex、Cursor、终端都可以。" +
                     "选定某个应用后，即使它不在最前面，也会先切过去再输入。",
             ) {
-                IosSettingsRow(
-                    title = "输入到",
-                    value = if (currentTarget.isBlank()) "跟随 Mac 前台应用" else currentTarget,
-                    onClick = onPickTarget,
+                TargetPickerMenu(
+                    api = vm.api,
+                    host = state.host,
+                    port = state.port.toIntOrNull() ?: 8787,
+                    token = state.token,
+                    currentTarget = currentTarget,
+                    onSelected = { bundle, _ -> onTargetChanged(bundle) },
                 )
             }
 

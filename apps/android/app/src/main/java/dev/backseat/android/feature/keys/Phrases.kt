@@ -49,6 +49,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /**
@@ -167,23 +169,17 @@ fun PhraseEditDialog(
     store: PhraseStore,
     onDismiss: () -> Unit,
 ) {
-    val phrases by store.phrases.collectAsStateWithLifecycle()
-    AlertDialog(
+    // 对齐 iOS PhrasesSettings：不再用 Material AlertDialog，而是全屏导航页
+    // （左上返回圆钮 + 居中标题 + grouped 列表，行内直接编辑）。
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text("管理快捷短语") },
-        text = {
-            PhraseEditBody(
-                phrases = phrases,
-                onAdd = { text -> store.add(text) != null },
-                onUpdate = { id, text -> store.update(id, text) },
-                onDelete = { id -> store.remove(id) },
-                onMove = { id, up -> if (up) store.moveUp(id) else store.moveDown(id) },
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("完成") }
-        },
-    )
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        PhraseSettingsPage(store = store, onDismiss = onDismiss)
+    }
 }
 
 /**
