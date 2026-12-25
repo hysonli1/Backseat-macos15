@@ -36,6 +36,61 @@ enum class SendShortcut(val label: String, val key: String) {
     CMD_ENTER("⌘+Enter", "cmd+enter"),
 }
 
+/** 平板横屏双栏的左右排布顺序（交接顶点 ⇄ 按钮与设置页双向同步并持久化）。 */
+enum class TabletPaneOrder(val label: String) {
+    /** 左侧控制栏、右侧触控板。 */
+    CONTROL_LEFT("左控右板"),
+
+    /** 左侧触控板、右侧控制栏（默认：支架上右手就近操作）。 */
+    PAD_LEFT("左板右控");
+
+    fun swapped(): TabletPaneOrder = when (this) {
+        CONTROL_LEFT -> PAD_LEFT
+        PAD_LEFT -> CONTROL_LEFT
+    }
+}
+
+/** 平板横屏时「按住说话」条的归属位置（与中缝下方微柄及设置页实时同步并持久化）。 */
+enum class TabletTalkBarPlacement(val label: String) {
+    /** 放在控制栏底部（默认：紧贴常用键下方）。 */
+    CONTROL_PANE("控制栏下"),
+
+    /** 放在触控板下方（触控与语音同侧，右手无需跨栏）。 */
+    TRACKPAD_PANE("触控板下");
+
+    fun toggled(): TabletTalkBarPlacement = when (this) {
+        CONTROL_PANE -> TRACKPAD_PANE
+        TRACKPAD_PANE -> CONTROL_PANE
+    }
+}
+
+/** 纯语音模式横屏双栏的左右排布（输入框 vs 按住说话），与中缝 ⇄ 及设置页同步持久化。 */
+enum class VoiceModePaneOrder(val label: String) {
+    /** 左侧 62% 自由编辑输入框、右侧 38% 按住说话（默认）。 */
+    INPUT_LEFT("左框右说"),
+
+    /** 左侧 38% 按住说话、右侧 62% 自由编辑输入框。 */
+    TALK_LEFT("左说右框");
+
+    fun swapped(): VoiceModePaneOrder = when (this) {
+        INPUT_LEFT -> TALK_LEFT
+        TALK_LEFT -> INPUT_LEFT
+    }
+}
+
+/** 按键提示音开关：无马达设备（如小米平板）默认自动开启，手机默认静音仅保留震动。 */
+enum class SoundFeedbackMode(val label: String) {
+    AUTO("无马达时自动"),
+    ON("始终开启"),
+    OFF("关闭");
+
+    fun isActive(hasVibrator: Boolean): Boolean = when (this) {
+        AUTO -> !hasVibrator
+        ON -> true
+        OFF -> false
+    }
+}
+
 /** 三指 / 四指轻扫的方向（手指移动的方向，不是页面滚动的方向）。 */
 enum class SwipeDirection { LEFT, RIGHT, UP, DOWN }
 
@@ -94,6 +149,10 @@ data class AppSettingsState(
     val targetAppBundle: String = AppSettings.DEFAULT_TARGET_APP_BUNDLE,
     val voiceMode: Boolean = AppSettings.DEFAULT_VOICE_MODE,
     val sendShortcut: SendShortcut = AppSettings.DEFAULT_SEND_SHORTCUT,
+    val tabletPaneOrder: TabletPaneOrder = AppSettings.DEFAULT_TABLET_PANE_ORDER,
+    val tabletTalkBarPlacement: TabletTalkBarPlacement = AppSettings.DEFAULT_TABLET_TALK_BAR_PLACEMENT,
+    val voiceModePaneOrder: VoiceModePaneOrder = AppSettings.DEFAULT_VOICE_MODE_PANE_ORDER,
+    val soundFeedbackMode: SoundFeedbackMode = AppSettings.DEFAULT_SOUND_FEEDBACK_MODE,
 ) {
     /** 是否跟随 Mac 前台应用（没有固定目标 App）。 */
     val followFrontmostApp: Boolean get() = targetAppBundle.isBlank()
@@ -152,6 +211,8 @@ class AppSettings(
 
     /** 设置是否启用触觉反馈并持久化。 */
     fun setHapticEnabled(enabled: Boolean) = mutate { it.copy(hapticEnabled = enabled) }
+    /** 设置按键提示音模式并持久化。 */
+    fun setSoundFeedbackMode(mode: SoundFeedbackMode) = mutate { it.copy(soundFeedbackMode = mode) }
 
     /** 设置鼠标灵敏度（自动 clamp 到 0.5..2.5；NaN 回退默认 1.5）并持久化。 */
     fun setMouseSensitivity(value: Float) = mutate {
@@ -192,6 +253,28 @@ class AppSettings(
     /** 设置发送按钮的快捷键并持久化。 */
     fun setSendShortcut(shortcut: SendShortcut) = mutate { it.copy(sendShortcut = shortcut) }
 
+    /** 设置平板横屏双栏左右排布并持久化。 */
+    fun setTabletPaneOrder(order: TabletPaneOrder) = mutate { it.copy(tabletPaneOrder = order) }
+
+    /** 一键互换平板横屏双栏左右排布并持久化。 */
+    fun toggleTabletPaneOrder() = mutate { it.copy(tabletPaneOrder = it.tabletPaneOrder.swapped()) }
+
+    /** 设置平板横屏「按住说话」归属位置并持久化。 */
+    fun setTabletTalkBarPlacement(placement: TabletTalkBarPlacement) =
+        mutate { it.copy(tabletTalkBarPlacement = placement) }
+
+    /** 一键在控制栏下 / 触控板下之间切换「按住说话」并持久化。 */
+    fun toggleTabletTalkBarPlacement() =
+        mutate { it.copy(tabletTalkBarPlacement = it.tabletTalkBarPlacement.toggled()) }
+
+    /** 设置纯语音模式横屏双栏左右排布并持久化。 */
+    fun setVoiceModePaneOrder(order: VoiceModePaneOrder) =
+        mutate { it.copy(voiceModePaneOrder = order) }
+
+    /** 一键互换纯语音模式横屏双栏左右排布并持久化。 */
+    fun toggleVoiceModePaneOrder() =
+        mutate { it.copy(voiceModePaneOrder = it.voiceModePaneOrder.swapped()) }
+
     /** 所有设置恢复默认值并立即持久化。 */
     fun resetToDefaults() = mutate { AppSettingsState() }
 
@@ -229,6 +312,10 @@ class AppSettings(
             .putString(KEY_TARGET_APP_BUNDLE, next.targetAppBundle)
             .putBoolean(KEY_VOICE_MODE, next.voiceMode)
             .putString(KEY_SEND_SHORTCUT, next.sendShortcut.name)
+            .putString(KEY_TABLET_PANE_ORDER, next.tabletPaneOrder.name)
+            .putString(KEY_TABLET_TALK_BAR_PLACEMENT, next.tabletTalkBarPlacement.name)
+            .putString(KEY_VOICE_MODE_PANE_ORDER, next.voiceModePaneOrder.name)
+            .putString(KEY_SOUND_FEEDBACK_MODE, next.soundFeedbackMode.name)
             .apply()
     }
 
@@ -254,6 +341,13 @@ class AppSettings(
             targetAppBundle = (all[KEY_TARGET_APP_BUNDLE] as? String)?.trim().orEmpty(),
             voiceMode = (all[KEY_VOICE_MODE] as? Boolean) ?: DEFAULT_VOICE_MODE,
             sendShortcut = enumOrDefault(all[KEY_SEND_SHORTCUT], DEFAULT_SEND_SHORTCUT),
+            tabletPaneOrder = enumOrDefault(all[KEY_TABLET_PANE_ORDER], DEFAULT_TABLET_PANE_ORDER),
+            tabletTalkBarPlacement = enumOrDefault(
+                all[KEY_TABLET_TALK_BAR_PLACEMENT],
+                DEFAULT_TABLET_TALK_BAR_PLACEMENT,
+            ),
+            voiceModePaneOrder = enumOrDefault(all[KEY_VOICE_MODE_PANE_ORDER], DEFAULT_VOICE_MODE_PANE_ORDER),
+            soundFeedbackMode = enumOrDefault(all[KEY_SOUND_FEEDBACK_MODE], DEFAULT_SOUND_FEEDBACK_MODE),
         )
     }
 
@@ -270,6 +364,10 @@ class AppSettings(
         const val KEY_TARGET_APP_BUNDLE: String = "target_app_bundle"
         const val KEY_VOICE_MODE: String = "voice_mode"
         const val KEY_SEND_SHORTCUT: String = "send_shortcut"
+        const val KEY_TABLET_PANE_ORDER: String = "tablet_pane_order"
+        const val KEY_TABLET_TALK_BAR_PLACEMENT: String = "tablet_talk_bar_placement"
+        const val KEY_VOICE_MODE_PANE_ORDER: String = "voice_mode_pane_order"
+        const val KEY_SOUND_FEEDBACK_MODE: String = "sound_feedback_mode"
 
         /** 默认外观模式：深色（对齐 iOS 实际默认界面）。已保存用户偏好的设备不受影响。 */
         val DEFAULT_THEME_MODE: ThemeMode = ThemeMode.DARK
@@ -299,6 +397,17 @@ class AppSettings(
 
         /** 默认发送快捷键：Enter（保持原有行为）。 */
         val DEFAULT_SEND_SHORTCUT: SendShortcut = SendShortcut.ENTER
+
+        /** 默认平板双栏顺序：左板右控（支架横放右手就近操作）。 */
+        val DEFAULT_TABLET_PANE_ORDER: TabletPaneOrder = TabletPaneOrder.PAD_LEFT
+
+        /** 默认平板横屏「按住说话」位置：控制栏下方。 */
+        val DEFAULT_TABLET_TALK_BAR_PLACEMENT: TabletTalkBarPlacement = TabletTalkBarPlacement.CONTROL_PANE
+
+        /** 默认纯语音模式双栏顺序：左 62% 自由编辑框、右 38% 按住说话。 */
+        val DEFAULT_VOICE_MODE_PANE_ORDER: VoiceModePaneOrder = VoiceModePaneOrder.INPUT_LEFT
+        /** 默认按键提示音：无马达设备自动开启，避免平板盲操无反馈。 */
+        val DEFAULT_SOUND_FEEDBACK_MODE: SoundFeedbackMode = SoundFeedbackMode.AUTO
 
         @Volatile
         private var instance: AppSettings? = null

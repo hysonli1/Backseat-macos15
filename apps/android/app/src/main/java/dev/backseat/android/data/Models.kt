@@ -50,6 +50,7 @@ data class AppsResult(
 data class InputState(
     val ok: Boolean,
     val text: String,
+    val cursor: Int? = null,
 )
 
 data class PairResult(
@@ -65,4 +66,10 @@ data class MicResult(
     val target: String = "",
 )
 
-class ApiException(message: String) : Exception(message)
+data class UndoResult(
+    val ok: Boolean = true,
+    val mode: String = "",
+    val note: String = "",
+)
+
+class ApiException(message: String, val statusCode: Int? = null) : Exception(message)

@@ -5,7 +5,10 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.backseat.android.audio.VoiceSession
+import dev.backseat.android.audio.VoiceWifiLock
+import dev.backseat.android.audio.assessAudioIntegrity
 import dev.backseat.android.data.AppSettings
+import dev.backseat.android.data.ApiException
 import dev.backseat.android.data.BackseatApi
 import dev.backseat.android.data.PendingApproval
 import dev.backseat.android.feature.notifications.BackseatNotifications
@@ -23,6 +26,7 @@ import java.util.UUID
 enum class AppScreen { PAIR, MAIN }
 
 private const val VOICE_LOG_TAG = "BackseatVoice"
+private const val MAX_LOCAL_UNDO_ROUNDS = 12
 
 /** 语音链路逐次诊断日志：只在 debug 构建输出，release 不刷 logcat。 */
 private fun voiceLog(message: String) {
@@ -59,12 +63,16 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
     private val prefs = application.getSharedPreferences("backseat", Application.MODE_PRIVATE)
     private val appSettings = AppSettings.get(application)
     val api = BackseatApi()
+    private val localRoundBaselines = ArrayDeque<String?>()
+    private var pendingRoundBaseline: String? = null
+    private var lastMacSubmits: Int? = null
 
     private val _ui = MutableStateFlow(loadInitialState())
     val ui: StateFlow<AppUiState> = _ui.asStateFlow()
 
     private var pollJob: Job? = null
     private var startJob: Job? = null
+    private val voiceWifiLock = VoiceWifiLock(application)
     private var voice: VoiceSession? = null
     private var voiceEngine: String? = null
     private var held = false
@@ -189,6 +197,8 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
         voice = null
         startJob?.cancel()
         startJob = null
+        localRoundBaselines.clear()
+        pendingRoundBaseline = null
         prefs.edit().remove("token").apply()
         _ui.update {
             it.copy(
@@ -212,6 +222,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                 hasDraft = false,
             )
         }
+        lastMacSubmits = null
     }
 
     private fun startPolling() {
@@ -226,6 +237,11 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                         val mac = api.state(s.host, port, s.token)
                         val working = mac.sessions.firstOrNull { it.working }
                         val lastStatus = mac.events.lastOrNull { it.kind == "done" || it.kind == "idle" }
+                        val submittedOnMac = lastMacSubmits != null && mac.submits > lastMacSubmits!!
+                        lastMacSubmits = mac.submits
+                        if (submittedOnMac) {
+                            localRoundBaselines.clear()
+                        }
                         _ui.update {
                             it.copy(
                                 connected = true,
@@ -238,6 +254,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                                 lastKind = lastStatus?.kind.orEmpty(),
                                 lastProject = lastStatus?.project.orEmpty(),
                                 lastBody = lastStatus?.body.orEmpty(),
+                                hasDraft = if (submittedOnMac) false else it.hasDraft,
                             )
                         }
                         BackseatNotifications.syncApprovals(getApplication(), mac.pending, s.host, port, s.token)
@@ -267,9 +284,15 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                 status = "正在开麦…",
             )
         }
+        voiceWifiLock.acquire()
         startJob = viewModelScope.launch {
             var micStarted = false
+            var keepWifiLock = false
             try {
+                // 提前抓取本轮开麦前输入框快照（失败忽略），以便旧版 Mac 返回 404 时本地降级撤回本段。
+                pendingRoundBaseline = runCatching {
+                    api.input(s.host, port, s.token).takeIf { it.ok }?.text
+                }.getOrNull()
                 val engine = api.startMic(s.host, port, s.token, id)
                 voiceEngine = engine
                 voiceLog("mic/start id=$id engine=$engine targetHost=${s.host}:${port}")
@@ -295,6 +318,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                 }
 
                 voice = session
+                keepWifiLock = true
                 _ui.update {
                     it.copy(
                         recording = true,
@@ -324,6 +348,10 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                         )
                     }
                 }
+            } finally {
+                if (!keepWifiLock) {
+                    voiceWifiLock.release()
+                }
             }
         }
     }
@@ -334,30 +362,54 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
         VoiceForegroundService.stop(getApplication())
         val session = voice
         if (session == null) {
+            voiceWifiLock.release()
             _ui.update { it.copy(recording = false, status = "已取消") }
             return
         }
         voice = null
-        val stats = session.stats.value
-        voiceLog(
-            "stopTalk engine=$voiceEngine chunks=${stats.chunksSent} bytes=${stats.bytesSent} " +
-                "peak=${stats.peakLevel} chunkError=${stats.chunkError} readError=${stats.readError}",
-        )
         _ui.update { it.copy(recording = true, status = "正在收尾…") }
         viewModelScope.launch {
             try {
                 val result = session.stopDetailed()
+                val finalStats = session.stats.value
                 val clean = result?.text?.trim().orEmpty()
+                voiceLog(
+                    "stopTalk engine=$voiceEngine chunks=${finalStats.chunksSent} bytes=${finalStats.bytesSent} " +
+                        "captured=${finalStats.capturedBytes} dropped=${finalStats.droppedBytes} " +
+                        "recordingMs=${finalStats.recordingMs} maxQueue=${finalStats.maxQueuedChunks} " +
+                        "coalesced=${finalStats.coalescedBatches} peak=${finalStats.peakLevel} " +
+                        "chunkError=${finalStats.chunkError} readError=${finalStats.readError}",
+                )
                 voiceLog(
                     "mic/end resultEngine=${result?.engine} target=${result?.target} " +
                         "textLen=${result?.text?.length ?: -1} cleanLen=${clean.length}",
                 )
+                val integrityWarning = assessAudioIntegrity(
+                    recordingMs = finalStats.recordingMs,
+                    capturedBytes = finalStats.capturedBytes,
+                    sentBytes = finalStats.bytesSent,
+                    droppedBytes = finalStats.droppedBytes,
+                )
+                val spokeAudio = finalStats.chunksSent > 0 || clean.isNotBlank()
+                if (spokeAudio) {
+                    localRoundBaselines.addLast(pendingRoundBaseline)
+                    if (localRoundBaselines.size > MAX_LOCAL_UNDO_ROUNDS) {
+                        localRoundBaselines.removeFirst()
+                    }
+                }
+                pendingRoundBaseline = null
                 _ui.update {
                     it.copy(
                         recording = false,
                         lastText = clean.ifBlank { null },
-                        status = if (clean.isBlank()) "已发送" else "识别结果：$clean",
-                        hasDraft = true,
+                        status = when {
+                            clean.isNotBlank() -> "识别结果：$clean"
+                            finalStats.chunkError != null -> "上传中断：${finalStats.chunkError}"
+                            finalStats.readError != null -> "采集异常：${finalStats.readError}"
+                            integrityWarning != null -> integrityWarning
+                            else -> "已发送"
+                        },
+                        hasDraft = if (spokeAudio) true else it.hasDraft,
                     )
                 }
             } catch (e: Exception) {
@@ -369,6 +421,8 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                         status = "",
                     )
                 }
+            } finally {
+                voiceWifiLock.release()
             }
         }
     }
@@ -381,6 +435,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
         VoiceForegroundService.stop(getApplication())
         talkGeneration++
         val session = voice
+        pendingRoundBaseline = null
         voice = null
         _ui.update { it.copy(recording = false, status = "已取消", error = null) }
         if (session != null) {
@@ -392,8 +447,12 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                     }
                 } catch (e: Exception) {
                     _ui.update { it.copy(error = e.message ?: "取消失败") }
+                } finally {
+                    voiceWifiLock.release()
                 }
             }
+        } else {
+            voiceWifiLock.release()
         }
     }
 
@@ -404,11 +463,16 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             try {
                 api.key(s.host, port, s.token, key)
+                val isSubmitKey = key == "enter" || key == sendKey() ||
+                    key == "cmd+enter" || key == "ctrl+enter" || key == "alt+enter"
+                if (isSubmitKey) {
+                    localRoundBaselines.clear()
+                }
                 _ui.update {
                     it.copy(
                         error = null,
                         status = "已发送按键：$key",
-                        hasDraft = if (key == "enter") false else it.hasDraft,
+                        hasDraft = if (isSubmitKey) false else it.hasDraft,
                     )
                 }
             } catch (e: Exception) {
@@ -424,7 +488,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             try {
                 api.prompt(s.host, port, s.token, text, submit = false)
-                _ui.update { it.copy(error = null, status = "已把文字输入 Mac", hasDraft = true) }
+                _ui.update { it.copy(error = null, status = "已把文字输入 Mac") }
             } catch (e: Exception) {
                 _ui.update { it.copy(error = e.message ?: "输入失败") }
             }
@@ -439,9 +503,59 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             try {
                 api.setInput(s.host, port, s.token, "", submit = false)
+                localRoundBaselines.clear()
                 _ui.update { it.copy(error = null, status = "已清空", hasDraft = false) }
             } catch (e: Exception) {
                 _ui.update { it.copy(error = e.message ?: "清空失败") }
+            }
+        }
+    }
+
+    /** 仅撤回最近一轮语音输入；遇旧版 Mac（404）自动降级本地基线快照恢复，绝不误清空全文。 */
+    fun undoLastVoiceRound() {
+        val s = _ui.value
+        val port = s.port.toIntOrNull() ?: return
+        if (s.token.isBlank()) return
+        viewModelScope.launch {
+            try {
+                val result = api.undoInput(s.host, port, s.token)
+                val poppedBefore = if (localRoundBaselines.isNotEmpty()) localRoundBaselines.removeLast() else null
+                val keepDraft = localRoundBaselines.isNotEmpty() || !poppedBefore.isNullOrEmpty()
+                _ui.update {
+                    it.copy(
+                        error = null,
+                        status = result.note.ifBlank { "已撤回本段" },
+                        hasDraft = keepDraft,
+                    )
+                }
+            } catch (e: ApiException) {
+                if (e.statusCode == 404) {
+                    val before = if (localRoundBaselines.isNotEmpty()) localRoundBaselines.removeLast() else null
+                    if (before != null) {
+                        try {
+                            api.setInput(s.host, port, s.token, before, submit = false)
+                            _ui.update {
+                                it.copy(
+                                    error = null,
+                                    status = "已撤回本段（兼容旧版 Mac）",
+                                    hasDraft = before.isNotEmpty() || localRoundBaselines.isNotEmpty(),
+                                )
+                            }
+                        } catch (restoreErr: Exception) {
+                            _ui.update { it.copy(error = restoreErr.message ?: "撤回失败") }
+                        }
+                    } else {
+                        _ui.update {
+                            it.copy(
+                                error = "当前应用需更新 Mac 端后支持 ⌘Z 撤回（长按可清空全文）",
+                            )
+                        }
+                    }
+                } else {
+                    _ui.update { it.copy(error = e.message ?: "撤回失败") }
+                }
+            } catch (e: Exception) {
+                _ui.update { it.copy(error = e.message ?: "撤回失败") }
             }
         }
     }
@@ -457,6 +571,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             try {
                 api.key(s.host, port, s.token, sendKey())
+                localRoundBaselines.clear()
                 _ui.update { it.copy(error = null, status = "已发送", hasDraft = false) }
             } catch (e: Exception) {
                 _ui.update { it.copy(error = e.message ?: "发送失败") }
@@ -464,6 +579,12 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /** 语音模式实时观测到 Mac 输入框已空（且不在录音中）时顺手清空本地 hasDraft 标记。 */
+    fun clearDraftIfEmpty() {
+        _ui.update { cur ->
+            if (cur.hasDraft && !cur.recording) cur.copy(hasDraft = false) else cur
+        }
+    }
     fun decideApproval(approval: PendingApproval, decision: String) {
         val s = _ui.value
         val port = s.port.toIntOrNull() ?: return
@@ -534,6 +655,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
         startJob?.cancel()
         voice?.abort()
         voice = null
+        voiceWifiLock.release()
         super.onCleared()
     }
 }

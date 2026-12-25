@@ -101,6 +101,13 @@ enum class KeyKind(
         action = KeyAction.SendKey("backspace"),
         accessibilityLabel = "退格（backspace）",
     ),
+    DELETE(
+        symbol = "Del",
+        caption = "向后删",
+        group = KeyGroup.COMMON,
+        action = KeyAction.SendKey("delete"),
+        accessibilityLabel = "向后删除（delete）",
+    ),
     ESC(
         symbol = "Esc",
         caption = "取消",

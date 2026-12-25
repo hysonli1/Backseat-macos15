@@ -2,6 +2,7 @@ package dev.backseat.android.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -30,6 +31,7 @@ class BackseatApi(
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .writeTimeout(12, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(5, 25, TimeUnit.SECONDS))
         .build(),
 ) {
     private fun url(host: String, port: Int, path: String, query: Map<String, String> = emptyMap()): HttpUrl {
@@ -55,7 +57,10 @@ class BackseatApi(
                     val text = response.body?.string().orEmpty()
                     val json = if (text.isBlank()) JSONObject() else JSONObject(text)
                     if (!response.isSuccessful) {
-                        throw ApiException(json.optString("error").ifBlank { "HTTP ${response.code}" })
+                        throw ApiException(
+                            message = json.optString("error").ifBlank { "HTTP ${response.code}" },
+                            statusCode = response.code,
+                        )
                     }
                     json
                 }
@@ -190,7 +195,12 @@ class BackseatApi(
 
     suspend fun input(host: String, port: Int, token: String): InputState {
         val json = getJson(host, port, "/api/input", token, timeoutSeconds = 6)
-        return InputState(ok = json.optBoolean("ok"), text = json.optString("text"))
+        val rawCursor = json.optInt("cursor", -1)
+        return InputState(
+            ok = json.optBoolean("ok"),
+            text = json.optString("text"),
+            cursor = if (rawCursor >= 0) rawCursor else null,
+        )
     }
 
     suspend fun setInput(
@@ -200,11 +210,41 @@ class BackseatApi(
         text: String,
         submit: Boolean = false,
         sendKey: String = "enter",
+        cursor: Int? = null,
     ) {
+        val body = JSONObject().put("text", text).put("submit", submit).put("sendKey", sendKey)
+        if (cursor != null && cursor >= 0) {
+            body.put("cursor", cursor)
+        }
         postJson(
             host, port, "/api/input", token,
-            JSONObject().put("text", text).put("submit", submit).put("sendKey", sendKey),
+            body,
             8,
+        )
+    }
+
+    /** 仅移动 Mac 当前输入框光标（增量接口；旧版 Mac 返回 404 时由调用方静默忽略）。 */
+    suspend fun setInputCursor(
+        host: String,
+        port: Int,
+        token: String,
+        offset: Int,
+        length: Int? = null,
+    ) {
+        val body = JSONObject().put("offset", offset.coerceAtLeast(0))
+        if (length != null && length >= 0) {
+            body.put("length", length)
+        }
+        postJson(host, port, "/api/input/cursor", token, body, 4)
+    }
+
+    /** 仅撤回最近一轮语音输入（Mac 增量接口；旧版 Mac 会返回 404，由 ViewModel 降级处理）。 */
+    suspend fun undoInput(host: String, port: Int, token: String): UndoResult {
+        val json = postJson(host, port, "/api/input/undo", token, JSONObject(), 8)
+        return UndoResult(
+            ok = json.optBoolean("ok", true),
+            mode = json.optString("mode"),
+            note = json.optString("note"),
         )
     }
 

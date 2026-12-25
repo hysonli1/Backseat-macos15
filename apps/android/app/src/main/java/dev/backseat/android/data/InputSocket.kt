@@ -108,7 +108,51 @@ object InputSocketProtocol {
 
     const val DOWN = """{"t":"down"}"""
     const val UP = """{"t":"up"}"""
+
+    /** 订阅或取消订阅 Mac 输入框实时推送（仅新版本 Mac 响应，原版 iOS 不发该消息）。 */
+    fun watchInput(on: Boolean): String = JSONObject()
+        .put("t", "watch_input")
+        .put("on", on)
+        .toString()
+
+    /** 通过 WebSocket 发送按键；focus = true 时 Mac 会先确保光标位于输入框。 */
+    fun key(key: String, focus: Boolean = false): String = JSONObject()
+        .put("t", "key")
+        .put("key", key)
+        .apply { if (focus) put("focus", true) }
+        .toString()
+
+    /** 通过 WebSocket 直接向当前 Mac 输入框插入文本（例如中文逗号/句号）。 */
+    fun text(text: String): String = JSONObject()
+        .put("t", "text")
+        .put("text", text)
+        .toString()
+
+    /** 安全解析 Mac 端推送的 `{"t":"input",...}` 实时快照；非 input 帧或损坏 JSON 返回 null。 */
+    fun parseInputPush(raw: String): InputPushEvent? {
+        return try {
+            val json = JSONObject(raw)
+            if (json.optString("t") != "input") return null
+            val rawCursor = json.optInt("cursor", -1)
+            InputPushEvent(
+                ok = json.optBoolean("ok"),
+                text = json.optString("text"),
+                cursor = if (rawCursor >= 0) rawCursor else null,
+                rev = json.optLong("rev", 0L),
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
 }
+
+/** Mac 端 InputSocket 主动推送的输入框实时快照（`{"t":"input",...}`）。 */
+data class InputPushEvent(
+    val ok: Boolean,
+    val text: String,
+    val cursor: Int?,
+    val rev: Long,
+)
 
 /**
  * Backseat Mac 端 InputSocket.swift 的 Android 客户端。
@@ -132,6 +176,7 @@ class InputSocketClient(
     host: String,
     httpPort: Int,
     private val token: String,
+    private val onTextMessage: ((String) -> Unit)? = null,
 ) {
     private val cleanHost: String = normalizeHost(host)
     private val httpPort: Int = httpPort
@@ -304,7 +349,7 @@ class InputSocketClient(
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            // Mac 端不会主动下发消息；忽略即可。
+            runCatching { onTextMessage?.invoke(text) }
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {

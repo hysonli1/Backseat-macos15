@@ -15,9 +15,9 @@ import org.junit.Test
 class KeyCatalogTest {
     /** 复制自 Keyboard.keyCodes（mac/Sources/backseat/Keyboard.swift）。 */
     private val macBaseKeys = setOf(
-        "enter", "esc", "tab", "space", "backspace",
+        "enter", "esc", "tab", "space", "backspace", "delete",
         "up", "down", "left", "right",
-        "1", "2", "3", "4", "y", "n", "a", "c", "v", "[", "]", "d", "f11",
+        "1", "2", "3", "4", "y", "n", "a", "c", "v", "z", "[", "]", "d", "f11",
     )
 
     /** 复制自 Keyboard.press() 的 switch。 */
@@ -68,6 +68,7 @@ class KeyCatalogTest {
         val iosKeys = mapOf(
             KeyKind.CMD_ENTER to "cmd+enter",
             KeyKind.BACKSPACE to "backspace",
+            KeyKind.DELETE to "delete",
             KeyKind.ENTER to "enter",
             KeyKind.ESC to "esc",
             KeyKind.TAB to "tab",

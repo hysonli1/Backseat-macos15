@@ -3,6 +3,7 @@ package dev.backseat.android.data
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -143,5 +144,41 @@ class InputSocketProtocolTest {
             assertTrue("顶层应为 JSON 对象：$text", text.trim().startsWith("{") && text.trim().endsWith("}"))
             assertTrue("t 应为非空字符串：$text", parse(text).optString("t").isNotBlank())
         }
+    }
+
+    @Test
+    fun `watch input key and text frames match Mac InputSocket protocol`() {
+        val watchOn = parse(InputSocketProtocol.watchInput(true))
+        assertEquals("watch_input", watchOn.getString("t"))
+        assertTrue(watchOn.getBoolean("on"))
+        val watchOff = parse(InputSocketProtocol.watchInput(false))
+        assertEquals("watch_input", watchOff.getString("t"))
+        assertFalse(watchOff.getBoolean("on"))
+
+        val plainKey = parse(InputSocketProtocol.key("left"))
+        assertEquals(setOf("t", "key"), plainKey.keys().asSequence().toSet())
+        assertEquals("key", plainKey.getString("t"))
+        assertEquals("left", plainKey.getString("key"))
+
+        val focusedKey = parse(InputSocketProtocol.key("right", focus = true))
+        assertEquals(setOf("t", "key", "focus"), focusedKey.keys().asSequence().toSet())
+        assertTrue(focusedKey.getBoolean("focus"))
+
+        val textMsg = parse(InputSocketProtocol.text("，"))
+        assertEquals(setOf("t", "text"), textMsg.keys().asSequence().toSet())
+        assertEquals("text", textMsg.getString("t"))
+        assertEquals("，", textMsg.getString("text"))
+    }
+
+    @Test
+    fun `parseInputPush validates type cursor and ignores malformed frames`() {
+        val valid = InputSocketProtocol.parseInputPush("""{"t":"input","ok":true,"text":"你好","cursor":1,"rev":7}""")
+        assertEquals(InputPushEvent(ok = true, text = "你好", cursor = 1, rev = 7L), valid)
+
+        val noCursor = InputSocketProtocol.parseInputPush("""{"t":"input","ok":true,"text":"abc","cursor":-1,"rev":8}""")
+        assertEquals(InputPushEvent(ok = true, text = "abc", cursor = null, rev = 8L), noCursor)
+
+        assertNull(InputSocketProtocol.parseInputPush("""{"t":"pong"}"""))
+        assertNull(InputSocketProtocol.parseInputPush("not-json"))
     }
 }

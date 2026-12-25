@@ -1,9 +1,13 @@
 package dev.backseat.android.audio
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.SystemClock
 import dev.backseat.android.data.ApiException
 import dev.backseat.android.data.BackseatApi
 import dev.backseat.android.data.MicResult
@@ -13,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,7 +26,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
@@ -34,6 +43,11 @@ import kotlin.math.sqrt
  * @property active 采集读循环是否仍在运行（正常停止、网络失败或读失败后变 false）
  * @property chunkError 分片发送失败的描述；没有网络错误时为 null
  * @property readError AudioRecord 读取出错的描述；没有音频错误时为 null
+ * @property capturedBytes 本轮从 AudioRecord 读到的总 PCM 字节数
+ * @property droppedBytes 因发送队列满而丢弃的 PCM 字节数
+ * @property maxQueuedChunks 采集期间队列达到的最大积压分片数
+ * @property coalescedBatches 发送端因积压而合并发送的批次次数
+ * @property recordingMs 本轮实际采集时长（毫秒）
  */
 data class VoiceSessionStats(
     val level: Float = 0f,
@@ -43,7 +57,187 @@ data class VoiceSessionStats(
     val active: Boolean = false,
     val chunkError: String? = null,
     val readError: String? = null,
+    val capturedBytes: Long = 0L,
+    val droppedBytes: Long = 0L,
+    val maxQueuedChunks: Int = 0,
+    val coalescedBatches: Int = 0,
+    val recordingMs: Long = 0L,
 )
+
+/**
+ * 录音期间持有低延迟 Wi-Fi 锁，尽量避免平板/手机进入 DTIM 省电周期放大上行耗时。
+ */
+class VoiceWifiLock(context: Context) {
+    private val appContext = context.applicationContext
+    private val lock = Any()
+    private var wifiLock: WifiManager.WifiLock? = null
+
+    fun acquire() {
+        synchronized(lock) {
+            runCatching {
+                if (wifiLock == null) {
+                    val manager = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+                    val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                    } else {
+                        @Suppress("DEPRECATION")
+                        WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                    }
+                    wifiLock = manager.createWifiLock(mode, "backseat:voice").apply {
+                        setReferenceCounted(false)
+                    }
+                }
+                wifiLock?.let { if (!it.isHeld) it.acquire() }
+            }
+        }
+    }
+
+    fun release() {
+        synchronized(lock) {
+            runCatching {
+                wifiLock?.let { if (it.isHeld) it.release() }
+            }
+        }
+    }
+}
+
+/**
+ * 纯 JVM 音频上传队列：将采集读循环与网络发送解耦，并在网络抖动积压时合并多个 PCM 分片为单次请求。
+ */
+internal class MicUploadPipeline(
+    private val sendChunk: suspend (seq: Int, pcm: ByteArray) -> Unit,
+    private val maxQueuedChunks: Int = 256,
+    private val maxBatchBytes: Int = 32_768,
+) {
+    private val channel = Channel<ByteArray>(capacity = maxQueuedChunks)
+    private val queuedChunks = AtomicInteger(0)
+    private val maxQueuedChunksSeen = AtomicInteger(0)
+    private val nextSeq = AtomicInteger(0)
+    private val chunksSentCount = AtomicInteger(0)
+    private val coalescedBatchesCount = AtomicInteger(0)
+    private val capturedBytesCount = AtomicLong(0L)
+    private val bytesSentCount = AtomicLong(0L)
+    private val droppedBytesCount = AtomicLong(0L)
+    @Volatile
+    private var uploadJob: Job? = null
+
+    val capturedBytes: Long get() = capturedBytesCount.get()
+    val droppedBytes: Long get() = droppedBytesCount.get()
+    val maxQueuedSeen: Int get() = maxQueuedChunksSeen.get()
+    val chunksSent: Int get() = chunksSentCount.get()
+    val bytesSent: Long get() = bytesSentCount.get()
+    val coalescedBatches: Int get() = coalescedBatchesCount.get()
+
+    fun enqueue(chunk: ByteArray): Boolean {
+        capturedBytesCount.addAndGet(chunk.size.toLong())
+        val result = channel.trySend(chunk)
+        return if (result.isSuccess) {
+            val depth = queuedChunks.incrementAndGet()
+            while (true) {
+                val prev = maxQueuedChunksSeen.get()
+                if (depth <= prev || maxQueuedChunksSeen.compareAndSet(prev, depth)) break
+            }
+            true
+        } else {
+            droppedBytesCount.addAndGet(chunk.size.toLong())
+            false
+        }
+    }
+
+    fun start(
+        scope: CoroutineScope,
+        onSent: (chunksSent: Int, bytesSent: Long, coalescedBatches: Int) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        uploadJob = scope.launch(Dispatchers.IO) {
+            var carry: ByteArray? = null
+            while (true) {
+                val first = if (carry != null) {
+                    val c = carry
+                    carry = null
+                    c
+                } else {
+                    val received = channel.receiveCatching().getOrNull() ?: break
+                    queuedChunks.decrementAndGet()
+                    received
+                }
+                var totalBytes = first.size
+                var merged: ByteArrayOutputStream? = null
+                var count = 1
+                while (true) {
+                    val next = channel.tryReceive().getOrNull() ?: break
+                    queuedChunks.decrementAndGet()
+                    if (totalBytes + next.size > maxBatchBytes) {
+                        carry = next
+                        break
+                    }
+                    if (merged == null) {
+                        merged = ByteArrayOutputStream(maxOf(maxBatchBytes, totalBytes + next.size)).apply {
+                            write(first)
+                        }
+                    }
+                    merged.write(next)
+                    totalBytes += next.size
+                    count++
+                }
+                val payload = merged?.toByteArray() ?: first
+                if (count > 1) {
+                    coalescedBatchesCount.incrementAndGet()
+                }
+                val seq = nextSeq.getAndIncrement()
+                try {
+                    sendChunk(seq, payload)
+                    val sent = chunksSentCount.incrementAndGet()
+                    val sentBytes = bytesSentCount.addAndGet(payload.size.toLong())
+                    onSent(sent, sentBytes, coalescedBatchesCount.get())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    onError(e.message?.takeIf { msg -> msg.isNotBlank() } ?: "分片发送失败")
+                    break
+                }
+            }
+        }
+    }
+
+    fun finishInput() {
+        channel.close()
+    }
+
+    suspend fun awaitDrain(timeoutMs: Long = 5_000L) {
+        val job = uploadJob ?: return
+        if (withTimeoutOrNull(timeoutMs) { job.join() } == null) {
+            job.cancel()
+        }
+    }
+
+    fun cancelNow() {
+        channel.close()
+        uploadJob?.cancel()
+    }
+
+    fun lastSeq(): Int = nextSeq.get() - 1
+}
+
+/**
+ * 评估本轮音频上传完整性：短按 (<800ms) 不提示；丢包或上传占比低于 70% 时返回可读告警文案。
+ */
+internal fun assessAudioIntegrity(
+    recordingMs: Long,
+    capturedBytes: Long,
+    sentBytes: Long,
+    droppedBytes: Long,
+): String? {
+    if (recordingMs < 800L) return null
+    val expectedBytes = (recordingMs * VoiceSession.SAMPLE_RATE * 2L) / 1000L
+    if (sentBytes <= 0L) return "未上传到任何音频，可能无法识别"
+    val ratio = sentBytes.toDouble() / expectedBytes.coerceAtLeast(1L).toDouble()
+    if (droppedBytes > 0L || ratio < 0.70) {
+        val lossPct = ((1.0 - ratio.coerceIn(0.0, 1.0)) * 100.0).roundToInt().coerceAtLeast(1)
+        return "网络较慢，音频丢失约 ${lossPct}%，可能影响识别"
+    }
+    return null
+}
 
 /**
  * 负责从 Android 麦克风采集 16kHz / mono / PCM16，并按 seq 发到 Mac。
@@ -62,12 +256,14 @@ class VoiceSession(
     private val port: Int,
     private val token: String,
     private val id: String,
+    context: Context? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val wifiLock = context?.let { VoiceWifiLock(it) }
     private var record: AudioRecord? = null
     private var readJob: Job? = null
-    private var sequence = 0
-
+    private var uploadPipeline: MicUploadPipeline? = null
+    private var recordingStartMs = 0L
     @Volatile
     private var running = false
 
@@ -90,7 +286,7 @@ class VoiceSession(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
-            max(minBuffer, CHUNK_BYTES * 2),
+            max(minBuffer * 4, SAMPLE_RATE * 2),
         )
         if (recorder.state != AudioRecord.STATE_INITIALIZED) {
             recorder.release()
@@ -103,10 +299,33 @@ class VoiceSession(
             throw ApiException("麦克风没有启动")
         }
 
+        wifiLock?.acquire()
         record = recorder
         running = true
-        sequence = 0
+        recordingStartMs = SystemClock.elapsedRealtime()
+        val pipeline = MicUploadPipeline(
+            sendChunk = { seq, pcm -> api.sendMicChunk(host, port, token, id, seq, pcm) },
+        )
+        uploadPipeline = pipeline
         _stats.value = VoiceSessionStats(active = true)
+
+        pipeline.start(
+            scope = scope,
+            onSent = { chunksSent, bytesSent, coalescedBatches ->
+                _stats.update {
+                    it.copy(
+                        chunksSent = chunksSent,
+                        bytesSent = bytesSent,
+                        coalescedBatches = coalescedBatches,
+                    )
+                }
+            },
+            onError = { message ->
+                _stats.update { it.copy(chunkError = message) }
+                running = false
+                pipeline.finishInput()
+            },
+        )
 
         readJob = scope.launch {
             val buffer = ByteArray(CHUNK_BYTES)
@@ -115,19 +334,15 @@ class VoiceSession(
                     val count = recorder.read(buffer, 0, buffer.size)
                     if (count > 0) {
                         val level = pcm16NormalizedLevel(buffer, count)
-                        _stats.update { it.copy(level = level, peakLevel = max(it.peakLevel, level)) }
-                        val seq = sequence++
-                        try {
-                            api.sendMicChunk(host, port, token, id, seq, buffer.copyOf(count))
-                            _stats.update { it.copy(chunksSent = it.chunksSent + 1, bytesSent = it.bytesSent + count) }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            // 网络断了一次就停止采集；/api/mic/end 仍然会上报最后收到的 seq。
-                            _stats.update {
-                                it.copy(chunkError = e.message?.takeIf { msg -> msg.isNotBlank() } ?: "分片发送失败")
-                            }
-                            break
+                        pipeline.enqueue(buffer.copyOf(count))
+                        _stats.update {
+                            it.copy(
+                                level = level,
+                                peakLevel = max(it.peakLevel, level),
+                                capturedBytes = pipeline.capturedBytes,
+                                droppedBytes = pipeline.droppedBytes,
+                                maxQueuedChunks = pipeline.maxQueuedSeen,
+                            )
                         }
                     } else if (count < 0) {
                         // stop()/abort() 主动停止时 read() 也会返回负值；只有仍在采集时才算音频错误。
@@ -139,7 +354,18 @@ class VoiceSession(
                 }
             } finally {
                 running = false
-                _stats.update { it.copy(active = false, level = 0f) }
+                pipeline.finishInput()
+                val elapsedMs = if (recordingStartMs > 0L) {
+                    (SystemClock.elapsedRealtime() - recordingStartMs).coerceAtLeast(0L)
+                } else {
+                    0L
+                }
+                _stats.update {
+                    it.copy(
+                        level = 0f,
+                        recordingMs = if (it.recordingMs > 0L) it.recordingMs else elapsedMs,
+                    )
+                }
             }
         }
     }
@@ -152,6 +378,11 @@ class VoiceSession(
      * 但返回 Mac 的完整结果（engine / text / target）。结束后本实例的 scope 会被取消。
      */
     suspend fun stopDetailed(): MicResult? = withContext(Dispatchers.IO) {
+        val elapsedMs = if (recordingStartMs > 0L) {
+            (SystemClock.elapsedRealtime() - recordingStartMs).coerceAtLeast(0L)
+        } else {
+            0L
+        }
         running = false
         val recorder = record
         record = null
@@ -168,11 +399,28 @@ class VoiceSession(
             recorder?.release()
             readJob = null
         }
-        val lastSeq = sequence - 1
+        val pipeline = uploadPipeline
+        pipeline?.finishInput()
+        pipeline?.awaitDrain(5_000L)
+        val lastSeq = pipeline?.lastSeq() ?: -1
+        _stats.update {
+            it.copy(
+                active = false,
+                level = 0f,
+                recordingMs = elapsedMs,
+                capturedBytes = pipeline?.capturedBytes ?: it.capturedBytes,
+                droppedBytes = pipeline?.droppedBytes ?: it.droppedBytes,
+                maxQueuedChunks = pipeline?.maxQueuedSeen ?: it.maxQueuedChunks,
+                chunksSent = pipeline?.chunksSent ?: it.chunksSent,
+                bytesSent = pipeline?.bytesSent ?: it.bytesSent,
+                coalescedBatches = pipeline?.coalescedBatches ?: it.coalescedBatches,
+            )
+        }
         try {
             api.endMic(host, port, token, id, lastSeq, submit = false, cancel = false)
         } finally {
-            _stats.update { it.copy(level = 0f, active = false) }
+            _stats.update { it.copy(level = 0f, active = false, recordingMs = elapsedMs) }
+            wifiLock?.release()
             scope.cancel()
         }
     }
@@ -193,6 +441,8 @@ class VoiceSession(
         val job = readJob
         readJob = null
         job?.cancel()
+        val pipeline = uploadPipeline
+        pipeline?.cancelNow()
         if (recorder != null) {
             try {
                 recorder.stop()
@@ -208,7 +458,7 @@ class VoiceSession(
         } else {
             withTimeoutOrNull(250) { job?.join() }
         }
-        val lastSeq = sequence - 1
+        val lastSeq = pipeline?.lastSeq() ?: -1
         val notified = try {
             api.endMic(host, port, token, id, lastSeq, submit = false, cancel = true)
             true
@@ -218,6 +468,7 @@ class VoiceSession(
             false
         } finally {
             _stats.update { it.copy(level = 0f, active = false) }
+            wifiLock?.release()
             scope.cancel()
         }
         notified
@@ -237,6 +488,8 @@ class VoiceSession(
         } catch (_: Exception) {
         }
         readJob?.cancel()
+        uploadPipeline?.cancelNow()
+        wifiLock?.release()
         _stats.update { it.copy(level = 0f, active = false) }
         scope.cancel()
     }

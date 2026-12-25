@@ -3,6 +3,7 @@ package dev.backseat.android.feature.mictest
 import android.os.SystemClock
 import dev.backseat.android.audio.VoiceSession
 import dev.backseat.android.audio.VoiceSessionStats
+import dev.backseat.android.audio.assessAudioIntegrity
 import dev.backseat.android.data.BackseatApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -348,6 +349,7 @@ class MicTestController(
             val recordingMs = elapsedSince(startedAt)
             val totalMs = elapsedSince(roundStartedAt)
             val snapshot = _state.value
+            val finalStats = s.stats.value
             val finalEngine = result?.engine?.takeIf { it.isNotBlank() } ?: engine
             val outcome = MicTestResult(
                 engine = finalEngine,
@@ -355,8 +357,8 @@ class MicTestController(
                 target = result?.target.orEmpty(),
                 durationMs = totalMs,
                 recordingMs = recordingMs,
-                chunksSent = snapshot.chunksSent,
-                bytesSent = snapshot.bytesSent,
+                chunksSent = maxOf(snapshot.chunksSent, finalStats.chunksSent),
+                bytesSent = maxOf(snapshot.bytesSent, finalStats.bytesSent),
                 finishedAtMillis = wallClock(),
             )
             _state.update {
@@ -521,16 +523,27 @@ class MicTestController(
 
     private fun elapsedSince(stamp: Long): Long = (elapsedClock() - stamp).coerceAtLeast(0L)
 
-    private fun completedStatus(result: MicTestResult): String = when {
-        result.chunksSent == 0 -> "已结束，但本轮没有成功发出任何音频分片，Mac 很可能没有收到声音"
-        result.engine == "ime" -> "已完成：Mac 输入法已直接把文字上屏（ime 模式不回传文字）"
-        result.engine == "apple" -> if (result.text.isBlank()) {
-            "已完成，但 Mac 没有返回识别文字"
-        } else {
-            "已完成：识别文字已粘贴到 Mac"
+    private fun completedStatus(result: MicTestResult): String {
+        if (result.chunksSent == 0) {
+            return "已结束，但本轮没有成功发出任何音频分片，Mac 很可能没有收到声音"
         }
-        result.text.isBlank() -> "已完成"
-        else -> "已完成：${result.text}"
+        val integrityWarning = assessAudioIntegrity(
+            recordingMs = result.recordingMs,
+            capturedBytes = result.bytesSent,
+            sentBytes = result.bytesSent,
+            droppedBytes = 0L,
+        )
+        return when {
+            integrityWarning != null -> integrityWarning
+            result.engine == "ime" -> "已完成：Mac 输入法已直接把文字上屏（ime 模式不回传文字）"
+            result.engine == "apple" -> if (result.text.isBlank()) {
+                "已完成，但 Mac 没有返回识别文字"
+            } else {
+                "已完成：识别文字已粘贴到 Mac"
+            }
+            result.text.isBlank() -> "已完成"
+            else -> "已完成：${result.text}"
+        }
     }
 
     private fun Exception.readableMessage(): String =
