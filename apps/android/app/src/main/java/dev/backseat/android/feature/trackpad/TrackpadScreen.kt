@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -42,6 +43,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -57,6 +59,7 @@ import dev.backseat.android.data.InputSocketClient
 import dev.backseat.android.data.InputSocketProtocol
 import dev.backseat.android.data.InputSocketState
 import dev.backseat.android.data.rememberAppSettings
+import dev.backseat.android.R
 import dev.backseat.android.ui.theme.backseatColors
 import java.util.Locale
 
@@ -340,19 +343,24 @@ fun TrackpadScreen(
                 horizontalAlignment = if (embedded) Alignment.Start else Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(if (embedded) 3.dp else 6.dp),
             ) {
-                Text(
-                    text = if (enabled) "在此滑动" else "未连接 Mac",
-                    style = if (embedded) {
-                        MaterialTheme.typography.titleSmall
-                    } else {
-                        MaterialTheme.typography.titleMedium
-                    },
-                    color = if (enabled) {
-                        if (embedded) colors.text else MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.error
-                    },
-                )
+                if (enabled) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_touch_app),
+                        contentDescription = null,
+                        tint = if (embedded) colors.text3 else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(30.dp),
+                    )
+                } else {
+                    Text(
+                        text = "未连接 Mac",
+                        style = if (embedded) {
+                            MaterialTheme.typography.titleSmall
+                        } else {
+                            MaterialTheme.typography.titleMedium
+                        },
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 if (embedded) {
                     if (enabled) {
                         EmbeddedTrackpadHints(settingsState)

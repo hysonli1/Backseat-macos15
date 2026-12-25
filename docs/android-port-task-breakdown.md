@@ -544,3 +544,10 @@ apps/android/app/src/main/java/dev/backseat/android/
 - `HomePhraseCard` 压缩：卡片 padding top 4→2 / bottom 12→8dp；标题行「管理」按钮高度 36→32dp；去掉标题下 2dp spacer。
 - `PhraseGrid` / `PhraseChip` 增加 `compact` 选项（默认 false，主屏卡片传 true）：行/列间距 8→6dp、短语按钮最小高度 48→44dp、内边距 12/8→10/6dp、圆角 12→10dp；其他调用保持原尺寸。
 - 真机截图 `/private/tmp/home-raised-compact.png`；单测通过。
+
+
+### 第三十三波 触控板提示标题改为手指图标（2026-12-25 15:08）
+
+- 对齐 iOS `hand.point.up.left`：移除触控区「在此滑动」文字，连接时显示 30dp 手指点击图标；新增 `res/drawable/ic_touch_app.xml`（Material touch_app 矢量，Compose Icon 用 text3 / onSurfaceVariant tint）。
+- 未连接 Mac 时仍显示「未连接 Mac」文字；四行手势速查表保留，居中块内左对齐。
+- 真机截图 `/private/tmp/home-touch-icon.png`；`assembleDebug` + 单测通过。
