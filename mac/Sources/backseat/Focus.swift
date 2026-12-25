@@ -50,9 +50,9 @@ enum Focus {
     }
 
     @discardableResult
-    static func ensureInput() -> String {
+    static func ensureInput(fresh: Bool = false) -> String {
         activateTarget()
-        if let ok = lastOK, Date().timeIntervalSince(ok.at) < 1.5,
+        if !fresh, let ok = lastOK, Date().timeIntervalSince(ok.at) < 1.5,
            NSWorkspace.shared.frontmostApplication?.processIdentifier == ok.pid {
             return "光标在输入框"
         }
@@ -129,6 +129,29 @@ enum Focus {
         var v: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, kAXValueAttribute as CFString, &v) == .success else { return nil }
         return v as? String
+    }
+
+    /// 统一输入框文本换行与零宽字符，纯空白（如空 contenteditable 返回的 "\n"）归一化为空串。
+    static func normalizeInputText(_ s: String) -> String {
+        let unified = s
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .replacingOccurrences(of: "\u{200B}", with: "")
+        return unified.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : unified
+    }
+
+    /// 仅在原生 AppKit 可编辑控件（不支持 AXTextMarkerRangeForUIElement，排除 Chromium/Electron）
+    /// 且 kAXValueAttribute 可写时直接写入文本，避免破坏 React/contenteditable 状态。
+    @discardableResult
+    static func setNativeValueFallback(_ text: String) -> Bool {
+        guard let (_, el) = current(), editableRoles.contains(role(el)) else { return false }
+        guard elementMarkerRange(el) == nil else { return false }
+        var settable: DarwinBoolean = false
+        guard AXUIElementIsAttributeSettable(el, kAXValueAttribute as CFString, &settable) == .success,
+              settable.boolValue else {
+            return false
+        }
+        return AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, text as CFString) == .success
     }
 
     private static func isIgnorableUTF16(_ u: UInt16) -> Bool {

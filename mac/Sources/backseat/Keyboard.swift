@@ -37,10 +37,18 @@ enum Keyboard {
         return true
     }
 
+    private static var savedClipboard: String?
+    private static var pasteGeneration = 0
+
     /// 通过剪贴板粘贴文本（支持中文、多行），可选按指定组合键发送，之后恢复原剪贴板。
+    /// 连续 1s 内多次粘贴时只保留首次保存的用户原始剪贴板，并仅在最后一次粘贴后恢复。
     static func paste(_ text: String, submit: Bool, sendKey: String = "enter") {
         let pb = NSPasteboard.general
-        let saved = pb.string(forType: .string)
+        pasteGeneration += 1
+        let gen = pasteGeneration
+        if savedClipboard == nil {
+            savedClipboard = pb.string(forType: .string)
+        }
         pb.clearContents()
         pb.setString(text, forType: .string)
         post(9, flags: .maskCommand) // cmd+v
@@ -49,6 +57,9 @@ enum Keyboard {
             _ = press(sendKey)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            guard gen == pasteGeneration else { return }
+            let saved = savedClipboard
+            savedClipboard = nil
             guard let saved else { return }
             // 只在剪贴板仍是我们写入的内容时恢复，避免覆盖用户新复制的东西
             if pb.string(forType: .string) == text {

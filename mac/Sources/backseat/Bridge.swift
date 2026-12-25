@@ -34,6 +34,204 @@ final class Bridge: @unchecked Sendable {
     var voiceNote: String { mic.setupNote }
     /// 输入框内容或光标可能变化时触发，用于通知 WebSocket 实时推送（InputWatcher）。
     var onInputMutated: ((TimeInterval) -> Void)?
+    var onInputWriteInProgress: ((Bool) -> Void)?
+    private var inputWriteTail: Task<Void, Never>?
+
+    /// 仅在可读、非强制、非提交且提供了 baseText 时执行 CAS 冲突检测：
+    /// 当前值既不等于 baseText 也不等于目标 text 才判定为冲突（两端收敛到同一文本不算冲突）。
+    static func evaluateInputWriteCAS(
+        readable: Bool,
+        currentText: String,
+        baseText: String?,
+        targetText: String,
+        force: Bool,
+        submit: Bool
+    ) -> Bool {
+        guard readable, !force, !submit, let baseText else { return false }
+        let currentNorm = Focus.normalizeInputText(currentText)
+        let baseNorm = Focus.normalizeInputText(baseText)
+        let targetNorm = Focus.normalizeInputText(targetText)
+        return currentNorm != baseNorm && currentNorm != targetNorm
+    }
+
+    private func enqueueInputWrite(
+        text: String,
+        submit: Bool,
+        sendKey: String,
+        cursor: Int?,
+        baseText: String?,
+        force: Bool,
+        res: HTTPResponder
+    ) {
+        let previous = inputWriteTail
+        let current = Task { @MainActor in
+            await previous?.value
+            await self.applyInputWrite(
+                text: text,
+                submit: submit,
+                sendKey: sendKey,
+                cursor: cursor,
+                baseText: baseText,
+                force: force,
+                res: res
+            )
+        }
+        inputWriteTail = current
+    }
+
+    @MainActor
+    private func applyInputWrite(
+        text: String,
+        submit: Bool,
+        sendKey: String,
+        cursor: Int?,
+        baseText: String?,
+        force: Bool,
+        res: HTTPResponder
+    ) async {
+        let note = Focus.ensureInput(fresh: true)
+        let before = Focus.inputSnapshot()
+        if Self.evaluateInputWriteCAS(
+            readable: before.ok,
+            currentText: before.text,
+            baseText: baseText,
+            targetText: text,
+            force: force,
+            submit: submit
+        ) {
+            onInputMutated?(0.0)
+            log("同步输入框冲突（Mac 端已变更），\(note)")
+            res.send(json: [
+                "ok": true,
+                "applied": false,
+                "conflict": true,
+                "verified": false,
+                "readable": true,
+                "text": before.text,
+                "cursor": before.cursor,
+                "note": "Mac 端内容已变化",
+            ])
+            return
+        }
+
+        let targetNorm = Focus.normalizeInputText(text)
+        let beforeNorm = Focus.normalizeInputText(before.text)
+        if before.ok && beforeNorm == targetNorm {
+            if text.isEmpty || submit {
+                mic.clearUndoHistory()
+            }
+            var finalCursor = before.cursor
+            if submit {
+                try? await Task.sleep(nanoseconds: 30_000_000)
+                _ = Keyboard.press(sendKey)
+                onInputMutated?(0.15)
+                onInputMutated?(0.45)
+            } else if let cursor {
+                _ = Focus.positionCursor(cursor, totalLength: text.utf16.count, alreadyAtEnd: false)
+                try? await Task.sleep(nanoseconds: 20_000_000)
+                finalCursor = Focus.inputSnapshot().cursor
+                onInputMutated?(0.02)
+            }
+            log("\(submit ? "发送" : "同步")输入框（无文本变更，\(text.count) 字），\(note)")
+            res.send(json: [
+                "ok": true,
+                "applied": true,
+                "conflict": false,
+                "verified": true,
+                "readable": true,
+                "text": before.text,
+                "cursor": finalCursor,
+                "note": note,
+            ])
+            return
+        }
+
+        onInputWriteInProgress?(true)
+        defer {
+            onInputWriteInProgress?(false)
+            onInputMutated?(0.02)
+        }
+
+        func performWriteAttempt(selectAll: Bool, selectDelayNs: UInt64, verifyDelayNs: UInt64) async -> (ok: Bool, text: String, cursor: Int) {
+            if selectAll {
+                _ = Keyboard.press("cmd+a")
+                try? await Task.sleep(nanoseconds: selectDelayNs)
+            }
+            if text.isEmpty {
+                _ = Keyboard.press("backspace")
+            } else {
+                Keyboard.paste(text, submit: false)
+            }
+            try? await Task.sleep(nanoseconds: verifyDelayNs)
+            return Focus.inputSnapshot()
+        }
+
+        let needSelectAll = !before.ok || !beforeNorm.isEmpty
+        var after = await performWriteAttempt(
+            selectAll: needSelectAll,
+            selectDelayNs: 45_000_000,
+            verifyDelayNs: 95_000_000
+        )
+        var matched = after.ok && Focus.normalizeInputText(after.text) == targetNorm
+
+        if (before.ok || after.ok) && !matched {
+            _ = Focus.ensureInput(fresh: true)
+            after = await performWriteAttempt(
+                selectAll: true,
+                selectDelayNs: 65_000_000,
+                verifyDelayNs: 120_000_000
+            )
+            matched = after.ok && Focus.normalizeInputText(after.text) == targetNorm
+        }
+
+        if !matched && after.ok && Focus.setNativeValueFallback(text) {
+            try? await Task.sleep(nanoseconds: 30_000_000)
+            after = Focus.inputSnapshot()
+            matched = after.ok && Focus.normalizeInputText(after.text) == targetNorm
+        }
+
+        if text.isEmpty || submit {
+            mic.clearUndoHistory()
+        }
+        if submit {
+            try? await Task.sleep(nanoseconds: 160_000_000)
+            _ = Keyboard.press(sendKey)
+            onInputMutated?(0.15)
+            onInputMutated?(0.45)
+        } else if let cursor, (!after.ok || matched) {
+            _ = Focus.positionCursor(cursor, totalLength: text.utf16.count, alreadyAtEnd: true)
+            try? await Task.sleep(nanoseconds: 20_000_000)
+            after = Focus.inputSnapshot()
+        }
+
+        if (before.ok || after.ok) && !submit && !matched {
+            log("同步输入框未生效（目标 \(text.count) 字，回读 \(after.text.count) 字），\(note)")
+            res.send(json: [
+                "ok": true,
+                "applied": false,
+                "conflict": false,
+                "verified": false,
+                "readable": after.ok,
+                "text": after.text,
+                "cursor": after.cursor,
+                "error": "Mac 输入框写入未生效（\(note)）",
+                "note": note,
+            ])
+            return
+        }
+
+        log("\(submit ? "发送" : "同步")输入框（\(text.count) 字，verified=\(matched)），\(note)")
+        res.send(json: [
+            "ok": true,
+            "applied": true,
+            "conflict": false,
+            "verified": matched,
+            "readable": after.ok,
+            "text": after.ok ? after.text : text,
+            "cursor": after.ok ? after.cursor : (cursor ?? text.utf16.count),
+            "note": note,
+        ])
+    }
     private var seq = 0
     private var events: [Event] = []
     private var approvals: [Approval] = []
@@ -272,31 +470,17 @@ final class Bridge: @unchecked Sendable {
             let submit = body["submit"] as? Bool ?? false
             let sendKey = body["sendKey"] as? String ?? "enter"
             let cursor = body["cursor"] as? Int
-            DispatchQueue.main.async {
-                let note = Focus.ensureInput()
-                let changed = Focus.focusedText() != text
-                if changed {
-                    _ = Keyboard.press("cmd+a")
-                    if text.isEmpty { _ = Keyboard.press("backspace") } else { Keyboard.paste(text, submit: false) }
-                }
-                if text.isEmpty || submit {
-                    self.mic.clearUndoHistory()
-                }
-                if submit {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { _ = Keyboard.press(sendKey) }
-                } else if let cursor {
-                    if changed {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                            _ = Focus.positionCursor(cursor, totalLength: text.utf16.count, alreadyAtEnd: true)
-                        }
-                    } else {
-                        _ = Focus.positionCursor(cursor, totalLength: text.utf16.count, alreadyAtEnd: false)
-                    }
-                }
-                self.onInputMutated?(submit ? 0.42 : 0.18)
-                self.log("\(submit ? "发送" : "同步")输入框（\(text.count) 字），\(note)")
-            }
-            res.send(json: ["ok": true])
+            let baseText = body["baseText"] as? String
+            let force = body["force"] as? Bool ?? false
+            enqueueInputWrite(
+                text: text,
+                submit: submit,
+                sendKey: sendKey,
+                cursor: cursor,
+                baseText: baseText,
+                force: force,
+                res: res
+            )
 
         case ("POST", "/api/input/cursor"):
             let body = req.json()

@@ -23,6 +23,7 @@ final class InputWatcher: @unchecked Sendable {
     private var observedElement: AXUIElement?
     private var pollScheduled = false
     private var lastActivityAt = Date.distantPast
+    private var writeSuppressedCount = 0
 
     func start(onChange: @escaping (Snapshot) -> Void) {
         DispatchQueue.main.async {
@@ -71,6 +72,26 @@ final class InputWatcher: @unchecked Sendable {
             self.lastActivityAt = Date()
             self.pollNow(forceEmit: false)
             self.scheduleNextPoll()
+        }
+    }
+
+    /// 写入输入框（cmd+a -> cmd+v）期间临时抑制轮询广播，防止向客户端推送中间态。
+    func setWriteSuppressed(_ suppressed: Bool) {
+        let apply = {
+            if suppressed {
+                self.writeSuppressedCount += 1
+            } else {
+                self.writeSuppressedCount = max(0, self.writeSuppressedCount - 1)
+                if self.writeSuppressedCount == 0, self.running {
+                    self.lastActivityAt = Date()
+                    self.scheduleCoalescedPoll()
+                }
+            }
+        }
+        if Thread.isMainThread {
+            apply()
+        } else {
+            DispatchQueue.main.async(execute: apply)
         }
     }
 
@@ -165,7 +186,7 @@ final class InputWatcher: @unchecked Sendable {
     }
 
     private func pollNow(forceEmit: Bool) {
-        guard running else { return }
+        guard running, writeSuppressedCount == 0 else { return }
         let focused = reattachIfNeeded()
         let raw = Focus.inputSnapshot(element: focused)
         let snap = Snapshot(ok: raw.ok, text: raw.text, cursor: raw.cursor)

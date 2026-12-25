@@ -59,6 +59,7 @@ server.start {
     }
 }
 bridge.onInputMutated = { delay in inputSocket.nudgeInputWatcher(after: delay) }
+bridge.onInputWriteInProgress = { active in inputSocket.setWriteSuppressed(active) }
 inputSocket.start()
 SubmitWatch.start { bridge.inputSubmitted() }
 bridge.log("backseat 已启动，端口 \(port)。等手表连接…")

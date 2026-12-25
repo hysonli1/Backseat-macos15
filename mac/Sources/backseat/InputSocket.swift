@@ -50,6 +50,10 @@ final class InputSocket: @unchecked Sendable {
         }
     }
 
+    func setWriteSuppressed(_ suppressed: Bool) {
+        inputWatcher.setWriteSuppressed(suppressed)
+    }
+
     private func sendJSON(_ obj: [String: Any], to conn: NWConnection) {
         guard let data = try? JSONSerialization.data(withJSONObject: obj, options: []) else { return }
         let meta = NWProtocolWebSocket.Metadata(opcode: .text)
