@@ -95,6 +95,7 @@ import dev.backseat.android.feature.mictest.MicTestScreen
 import dev.backseat.android.feature.notifications.BackseatNotifications
 import dev.backseat.android.feature.target.TargetPickerDialog
 import dev.backseat.android.feature.talk.rememberTalkGestureState
+import dev.backseat.android.feature.talk.RecordingOverlay
 import dev.backseat.android.feature.talk.talkGesture
 import dev.backseat.android.feature.trackpad.TrackpadScreen
 import dev.backseat.android.feature.voicemode.VoiceModeScreen
@@ -922,19 +923,20 @@ private fun TalkTab(
     requestMicPermission: () -> Unit,
 ) {
     val phraseStore = rememberPhraseStore()
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .imePadding()
-            .padding(horizontal = 20.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
+    val gesture = rememberTalkGestureState()
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
         Column(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
             ConnectionCard(state)
             Spacer(Modifier.height(16.dp))
 
-            val gesture = rememberTalkGestureState()
             val talkModifier = if (hasMicPermission) {
                 Modifier.talkGesture(
                     state = gesture,
@@ -1052,6 +1054,8 @@ private fun TalkTab(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        }
+        RecordingOverlay(gesture = gesture)
     }
 }
 

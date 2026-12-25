@@ -11,7 +11,8 @@
 | `CompactHomeScreen.kt` | `CompactHomePage` 枚举；`CompactHomeScreen(state, vm, …)`（接 ViewModel）；`internal CompactHomeContent(…)` 纯展示 / 回调版本（给 Preview 用） |
 | `HomeHeader.kt` | header：连接胶囊（`Mac · 前台 App` / `连接中…`）、离开电脑 ↔ 遥控中开关、语音模式胶囊、审批 / 收件箱 / Mac 输入框 / 设置 胶囊入口（审批、收件箱带角标）；`HomeActionChip` 也复用于「添加快捷短语」 |
 | `HomeSections.kt` | `HomeStatusCard`（已连接 Mac / 连接断开、Mac 前台、固定输入目标、等待审批、状态、错误）、`HomePhraseCard`（仅非空时显示，两列 `PhraseGrid` +「管理」）、`HomeKeysSection`（`QuickKeysBar` +「所有按键」）、`HomeAllKeysSheet`（`AllKeysPanel` 底部弹层） |
-| `HomeTalkBar.kt` | 固定底部紧凑说话条：「语音 + 状态」一行 + 54dp 胶囊；`Modifier.talkGesture` 按住说话 / 上滑取消；无权限整条点按授权；读屏可用自定义点击动作开始 / 结束录音 |
+| `HomeTalkBar.kt` | 固定底部紧凑说话条：「语音 + 状态」一行 + 54dp 胶囊；`Modifier.talkGesture` 按住说话 / 上滑取消；手势状态由 `CompactHomeContent` 提升传入；无权限整条点按授权；读屏可用自定义点击动作开始 / 结束录音 |
+| `../talk/RecordingOverlay.kt` | 普通说话条按住时的全屏遮罩（对应 iOS `RecordingOverlay`）：波形 + 计时卡片、上滑进度环与取消圈、底部「松开 结束 / 手指在上方」面板；不消费触摸，滑回仍可继续说话 |
 | `CompactSubpage.kt` | compact 全屏子页外壳：左上返回圆钮 + 居中标题，自己处理状态栏 / 导航栏 / IME 安全区；内容填满剩余高度 |
 | `HomeIcons.kt` | Canvas 自绘图标（波形 / 收件箱 / 滑杆 / 麦克风 / 行走的人 / 返回），不引入 `material-icons-extended` |
 | `HomePreviews.kt` | 3 个 `@Preview`（浅色有短语并等待审批 / 深色 / 离线 + 无短语），不读写 SharedPreferences、不联网 |
@@ -27,6 +28,7 @@ header（连接胶囊 · 离开电脑/遥控中 · 语音模式 ｜ 审批 · �
   → 常用键行（， / ⌘⏎ / 换行 / 退格 / 回车）+「所有按键」→ AllKeysPanel 底部弹层
   → [「添加快捷短语」（无短语时）→ PhraseEditDialog]
 固定底部：紧凑说话条（按住说话 / 松开结束 / 松开取消 / 正在发送… + 状态行）
+按住时：全屏 RecordingOverlay（暗色遮罩 + 波形/计时 + 上滑取消圈 + 底部提示；上滑过 150dp 进入「松开 取消」）
 ```
 
 整个内容区在 `verticalScroll` 里；底部说话条不随内容滚动，根容器 `statusBarsPadding() +

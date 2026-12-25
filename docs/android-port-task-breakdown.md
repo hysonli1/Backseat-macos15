@@ -395,3 +395,12 @@ apps/android/app/src/main/java/dev/backseat/android/
 - **真正根因：BackseatMic HAL 驱动回环读时序**。`mac/Driver/BackseatMic.c` 的 `ReadInput` 按 `mInputTime` 去环形缓冲区读取；独立输入/输出 IO 客户端同一周期里输入可能先于输出执行，此时读取位置尚未写入，WeType 收到约 5 秒静音后切回内置麦克风，因此没有文字。修复：`ReadInput` 改为读取 `gWriteEnd` 之前最近 `frames` 帧（已经完成的写入块）；这样读端最多晚一个缓冲区，不依赖输入/输出线程调度顺序。
 - **安装与验证**：`bash scripts/build-driver.sh` 编译，管理员权限安装到 `/Library/Audio/Plug-Ins/HAL/BackseatMic.driver`（旧驱动备份 `/private/tmp/BackseatMic.driver.bak`），`killall coreaudiod` 后重启 Backseat（日志重定向到 `/private/tmp/backseat.log`）。用户 13:23 按住说话后确认「现在好像能识别了」；Mac 日志 `[13:23:44] 开始说话（微信输入法）→ DSH NEXT`、`[13:23:50] 微信输入法上屏 → DSH NEXT；收到 90 段 5.7 秒，最大音量 -19 dB`，Android 日志 engine=ime、89 分片、峰值 0.529、无错误。
 - **备注**：独立 Swift 回环测试因终端没有麦克风权限（CoreAudio 日志 `Client is not granted access`）测到的全 0 不可信，最终以真实微信输入法 + 用户确认为准。后续可继续精简 `BackseatVoice` / `BackseatTrackpad` 的 debug 日志。
+
+
+### 第十八波 普通说话条按住录音的全屏取消 UI（2026-12-25 13:32）
+
+- **用户反馈**：手机主屏按住说话时没有 macOS 那种全屏 UI，上滑取消没有明显取消区。
+- **实现**：新增 `feature/talk/RecordingOverlay.kt`，对齐 iOS `RecordingOverlay`：暗色全屏遮罩、顶部波形 + 计时卡片、提示文案、上滑进度环 + 取消圈（未到阈值「上滑到这里取消」，进入后变红放大并显示「松开 取消」）、底部圆角面板（「松开 结束 / 文字进电脑输入框，点 ↑ 才发送」；取消态变「手指在上方 / 滑回来继续说」）。根节点无 `pointerInput`，不消费触摸，下面说话条继续持有手势；`clearAndSetSemantics {}` 避免读屏重复。
+- **接线**：`HomeTalkBar` 的 `gesture` 从内部 `rememberTalkGestureState()` 提升到 `CompactHomeContent`，由根 `Box` 最后绘制 `RecordingOverlay(gesture = talkGesture)`；宽屏 `TalkTab` 同样把 `gesture` 提升到外层 `Box` 并绘制遮罩。`HomePreviews` 传入自己的 `rememberTalkGestureState()`。
+- **真机验证**：手机 1220×2712 / 480dpi，ADB `input swipe` 长按 3s：遮罩出现，计时正常；上滑超过 150dp（450px）进入红色取消态（截图 `/private/tmp/overlay-armed.png`）；松手后状态「已取消」，没有向 Mac 发送；普通长按松手仍「已发送」。未处理的外部录音（读屏点按）不显示遮罩。
+- 备注：遮罩计时使用 `SystemClock.elapsedRealtime()`；波形为循环动画，未接入真实音频电平（与现有 VoiceMode 的 `VoiceWaveform` 一致）。

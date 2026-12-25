@@ -35,7 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.backseat.android.AppUiState
-import dev.backseat.android.feature.talk.rememberTalkGestureState
+import dev.backseat.android.feature.talk.TalkGestureState
 import dev.backseat.android.feature.talk.talkGesture
 import dev.backseat.android.ui.theme.backseatColors
 import kotlin.math.roundToInt
@@ -53,6 +53,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun HomeTalkBar(
     state: AppUiState,
+    gesture: TalkGestureState,
     hasMicPermission: Boolean,
     requestMicPermission: () -> Unit,
     onStartTalk: () -> Unit,
@@ -61,7 +62,6 @@ internal fun HomeTalkBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.backseatColors
-    val gesture = rememberTalkGestureState()
     val haptic = LocalHapticFeedback.current
     val recording = state.recording
     val holding = gesture.pressed

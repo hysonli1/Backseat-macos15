@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import dev.backseat.android.AppScreen
 import dev.backseat.android.AppUiState
 import dev.backseat.android.feature.keys.Phrase
+import dev.backseat.android.feature.talk.rememberTalkGestureState
 import dev.backseat.android.ui.theme.BackseatTheme
 import dev.backseat.android.ui.theme.backseatColors
 
@@ -143,6 +144,7 @@ private fun HomePreviewFrame(state: AppUiState, phrases: List<Phrase>, isDark: B
                 }
                 HomeTalkBar(
                     state = state,
+                    gesture = rememberTalkGestureState(),
                     hasMicPermission = true,
                     requestMicPermission = {},
                     onStartTalk = {},

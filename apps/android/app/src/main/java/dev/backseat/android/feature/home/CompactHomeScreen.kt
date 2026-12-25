@@ -30,6 +30,8 @@ import dev.backseat.android.feature.inbox.InboxBanner
 import dev.backseat.android.feature.inbox.rememberInboxStore
 import dev.backseat.android.feature.keys.PhraseEditDialog
 import dev.backseat.android.feature.keys.rememberPhraseStore
+import dev.backseat.android.feature.talk.RecordingOverlay
+import dev.backseat.android.feature.talk.rememberTalkGestureState
 import dev.backseat.android.feature.trackpad.TrackpadScreen
 
 /**
@@ -131,6 +133,7 @@ internal fun CompactHomeContent(
     val inboxItems by inboxStore.items.collectAsStateWithLifecycle()
     var showPhraseEditor by rememberSaveable { mutableStateOf(false) }
     val port = remember(state.port) { state.port.toIntOrNull() ?: 8787 }
+    val talkGesture = rememberTalkGestureState()
 
     Box(
         modifier = modifier
@@ -209,6 +212,7 @@ internal fun CompactHomeContent(
             // 固定的底部紧凑说话条；上方内容自适应剩余高度。
             HomeTalkBar(
                 state = state,
+                gesture = talkGesture,
                 hasMicPermission = hasMicPermission,
                 requestMicPermission = onRequestMicPermission,
                 onStartTalk = onStartTalk,
@@ -216,6 +220,8 @@ internal fun CompactHomeContent(
                 onCancelTalk = onCancelTalk,
             )
         }
+
+        RecordingOverlay(gesture = talkGesture)
     }
 
     if (showPhraseEditor) {
