@@ -5,9 +5,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import dev.backseat.android.feature.keys.KeyKind
+import dev.backseat.android.feature.keys.repeatableKeyPress
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
@@ -431,28 +433,62 @@ private fun CompactKeyCap(
         label.length == 2 -> 13.sp
         else -> 12.sp
     }
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        shape = RoundedCornerShape(12.dp),
-        color = colors.key,
-        contentColor = colors.text,
-        border = BorderStroke(1.dp, colors.raisedLine),
-        modifier = modifier
-            .height(height)
-            .semantics {
-                contentDescription = kind.accessibilityLabel
-                role = Role.Button
-            },
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = label,
-                fontSize = fontSize,
-                fontWeight = FontWeight.SemiBold,
-                color = if (enabled) colors.text else colors.text3,
-                maxLines = 1,
-            )
+    val baseModifier = modifier
+        .height(height)
+        .semantics {
+            contentDescription = kind.accessibilityLabel
+            role = Role.Button
+            if (kind == KeyKind.BACKSPACE) {
+                onClick(label = "删除一个字符") {
+                    if (enabled) {
+                        onClick()
+                        true
+                    } else {
+                        false
+                    }
+                }
+            }
+        }
+    if (kind == KeyKind.BACKSPACE) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = colors.key,
+            contentColor = colors.text,
+            border = BorderStroke(1.dp, colors.raisedLine),
+            modifier = baseModifier.repeatableKeyPress(
+                enabled = enabled,
+                onPress = onClick,
+            ),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = label,
+                    fontSize = fontSize,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (enabled) colors.text else colors.text3,
+                    maxLines = 1,
+                )
+            }
+        }
+    } else {
+        Surface(
+            onClick = onClick,
+            enabled = enabled,
+            shape = RoundedCornerShape(12.dp),
+            color = colors.key,
+            contentColor = colors.text,
+            border = BorderStroke(1.dp, colors.raisedLine),
+            modifier = baseModifier,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = label,
+                    fontSize = fontSize,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (enabled) colors.text else colors.text3,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

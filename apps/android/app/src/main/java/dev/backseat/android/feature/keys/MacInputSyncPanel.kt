@@ -163,11 +163,7 @@ fun MacInputSyncPanel(
                 if (result.ok) {
                     macText = result.text
                     draft = result.text
-                    notice = if (result.text.isEmpty()) {
-                        "已读取：Mac 输入框是空的"
-                    } else {
-                        "已读取：Mac 输入框有 ${result.text.length} 字"
-                    }
+                    notice = null
                 } else {
                     // ok=false：当前 App 读不出输入框文字（终端等）。保留编辑框里已有内容，仍可写入 / 发送。
                     macText = ""
@@ -199,20 +195,20 @@ fun MacInputSyncPanel(
                 when (action) {
                     MacInputAction.WRITE -> {
                         macText = text
-                        notice = "已写入 Mac 输入框（${text.length} 字），尚未发送"
+                        notice = "已写入（${text.length} 字）"
                     }
 
                     MacInputAction.SEND -> {
                         // Mac 已替换输入框内容并回车提交，输入框应已清空。
                         draft = ""
                         macText = ""
-                        notice = "已发送：Mac 输入框已提交"
+                        notice = "已发送"
                     }
 
                     MacInputAction.CLEAR -> {
                         draft = ""
                         macText = ""
-                        notice = "已清空 Mac 输入框"
+                        notice = "已清空"
                     }
 
                     MacInputAction.REFRESH -> Unit // runAction 不会收到 REFRESH
@@ -239,7 +235,7 @@ fun MacInputSyncPanel(
         readable = readable,
         loading = loading,
         pendingAction = pendingAction,
-        error = if (enabled && !configReady) "尚未连接 Mac（地址、端口或 token 缺失），无法读写输入框。" else error,
+        error = if (enabled && !configReady) "尚未连接 Mac" else error,
         notice = notice,
     )
     MacInputSyncPanelContent(
@@ -308,32 +304,25 @@ fun MacInputSyncPanelContent(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.semantics { heading() },
-                )
+                if (title.isNotBlank()) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                }
                 Spacer(Modifier.weight(1f))
                 InputStatusChip(state = state, enabled = enabled)
             }
             Spacer(Modifier.height(8.dp))
 
             when {
-                !enabled -> HintLine("连接 Mac 后，可以在这里读取、修改并发送 Mac 输入框里的文字。")
+                !enabled -> HintLine("连接 Mac 后可用")
 
                 state.fetched && !state.readable -> WarningBox(
-                    "读不到 Mac 当前输入框：这个 App 可能不支持读取文字（例如终端）。" +
-                        "仍可以在下面编辑后写入或发送。",
+                    "当前 App 读不到输入框，仍可写入或发送",
                 )
-
-                state.fetched && state.readable && state.macText.isEmpty() && state.draft.isEmpty() -> HintLine(
-                    "Mac 输入框目前是空的，可以在下面输入后写入或发送。",
-                )
-
-                dirty -> HintLine("编辑内容已修改，还没写入 Mac。")
-
-                !state.fetched && !state.loading && state.error == null -> HintLine("点「刷新」读取 Mac 当前输入框。")
             }
 
             OutlinedTextField(
@@ -342,13 +331,13 @@ fun MacInputSyncPanelContent(
                 modifier = Modifier.fillMaxWidth(),
                 enabled = canOperate,
                 label = { Text("编辑内容") },
-                placeholder = { Text("在这里输入或修改要写入 Mac 的文字") },
+                placeholder = { Text("输入要写入 Mac 的文字") },
                 minLines = 3,
                 maxLines = 6,
                 shape = RoundedCornerShape(12.dp),
                 supportingText = {
                     Text(
-                        text = "${state.draft.length} 字" + if (dirty) " · 已修改，未写入 Mac" else "",
+                        text = "${state.draft.length} 字" + if (dirty) " · 未写入" else "",
                     )
                 },
             )
@@ -392,7 +381,7 @@ fun MacInputSyncPanelContent(
                         .height(48.dp),
                     contentPadding = PaddingValues(horizontal = 8.dp),
                 ) {
-                    Text("写入编辑")
+                    Text("仅写入")
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -423,13 +412,6 @@ fun MacInputSyncPanelContent(
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "发送 = 写入编辑内容并回车提交（submit=true）；写入编辑 = 只替换 Mac 输入框文字，不回车；" +
-                    "清空 = 清空 Mac 输入框和编辑框；刷新 = 重新读取 Mac 当前文字（会覆盖编辑框）。",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }

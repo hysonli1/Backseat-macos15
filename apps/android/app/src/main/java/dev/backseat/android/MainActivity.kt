@@ -624,6 +624,7 @@ private fun MainScreen(
                         token = state.token,
                         connected = state.connected,
                         modifier = Modifier.fillMaxSize(),
+                        showTitle = false,
                     )
                 }
                 CompactHomePage.MAC_INPUT -> CompactSubpage(title = "Mac 输入框", onBack = backHome) {
@@ -640,12 +641,7 @@ private fun MainScreen(
                             token = state.token,
                             enabled = state.connected,
                             modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            "「刷新」读取 Mac 当前输入框；「写入编辑」只替换输入框内容；「发送」会输入并回车；「清空」清空 Mac 输入框。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            title = "",
                         )
                         Spacer(Modifier.height(24.dp))
                     }

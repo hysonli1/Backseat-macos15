@@ -94,6 +94,7 @@ fun InboxPanel(
     token: String,
     connected: Boolean,
     modifier: Modifier = Modifier,
+    showTitle: Boolean = true,
 ) {
     val context = LocalContext.current
     val appContext = context.applicationContext
@@ -255,7 +256,7 @@ fun InboxPanel(
             try {
                 when (val result = sender.sendOne(host, port, token, fresh)) {
                     InboxSendResult.Sent ->
-                        notice = "已发送 1 条到 Mac 当前输入框（收件箱还剩 ${store.items.value.size} 条）。"
+                        notice = "已发送"
                     is InboxSendResult.Failed ->
                         errorMessage = "发送失败：${result.message}。内容已保留在本机，可点「重试」。"
                 }
@@ -295,7 +296,7 @@ fun InboxPanel(
                     result.total == 0 ->
                         errorMessage = "收件箱里没有可发送的内容。"
                     result.allSent ->
-                        notice = "已把 ${result.sent} 条全部发送到 Mac 当前输入框。"
+                        notice = "已全部发送"
                     result.stoppedByDisconnect ->
                         errorMessage = "已发送 ${result.sent} 条；与 Mac 的连接已断开，剩余 ${result.total - result.sent} 条" +
                             "已保留在本机，连上后可再点「全部发送」重试。"
@@ -343,17 +344,16 @@ fun InboxPanel(
         ) {
             // 标题 + 清空
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "灵感收件箱",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        "离线时先把灵感存在手机里，连上 Mac 后再发送。最多 ${InboxStore.MAX_ITEMS} 条。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                if (showTitle) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "灵感收件箱",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.weight(1f))
                 }
                 TextButton(
                     onClick = { confirmClear = true },
@@ -364,14 +364,8 @@ fun InboxPanel(
 
             if (!connected) {
                 InboxNoticeCard(
-                    text = "连不上 Mac。说的话先存在这里，连上以后再发。",
+                    text = "离线，连上 Mac 后发送",
                     warning = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-            } else if (items.isNotEmpty()) {
-                InboxNoticeCard(
-                    text = "已连上 Mac，可以发送了：点每条右侧的「发送」，或下方「全部发送」。",
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
@@ -382,8 +376,7 @@ fun InboxPanel(
                 value = draft,
                 onValueChange = { draft = it },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("写一条灵感…") },
-                placeholder = { Text("离线也能先记在这里，连上 Mac 后再发") },
+                label = { Text("记一条灵感") },
                 minLines = 2,
                 maxLines = 6,
             )
@@ -462,7 +455,7 @@ fun InboxPanel(
 
             if (items.isEmpty()) {
                 InboxNoticeCard(
-                    text = "收件箱是空的。离线时先把灵感记在这里，连上 Mac 后再发。",
+                    text = "暂无内容",
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else {
@@ -553,23 +546,7 @@ fun InboxPanel(
                     Text("全部发送（$sendableCount 条）")
                 }
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "「全部发送」按记录时间从旧到新逐条发送，每条成功后才从收件箱移除；中途失败或断线会停下，" +
-                    "剩余条目全部保留，重连后再点一次即可继续。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
             Spacer(Modifier.height(14.dp))
-
-            // 隐私 / 磁盘说明
-            InboxNoticeCard(
-                text = "隐私与存储：灵感文字只保存在本机应用私有存储，不会上传到服务器；只有点「发送」时才会" +
-                    "通过局域网写入 Mac 当前输入框。录音只用于系统语音识别、不会保存，识别出文字后才存入收件箱。" +
-                    "删除、清空或卸载应用会移除本机内容，删掉后找不回来。",
-                modifier = Modifier.fillMaxWidth(),
-            )
         }
     }
 
@@ -716,15 +693,6 @@ private fun InboxItemCard(
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
-                if (!connected) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        "未连接 Mac，连上后才能发送。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
                 Spacer(Modifier.height(4.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -806,32 +774,16 @@ private fun InboxVoiceBar(
                     }
                     Text(label)
                 }
-                Column(Modifier.weight(1f)) {
+            }
+            Spacer(Modifier.height(8.dp))
+            when (speechState) {
+                InboxSpeechState.Idle -> if (!hasMicPermission) {
                     Text(
-                        "系统语音识别 · 中文（zh-CN）",
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                    Text(
-                        "优先设备本地识别；不可用时回退到系统识别服务。",
+                        "需要麦克风权限",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            }
-            Spacer(Modifier.height(8.dp))
-            when (speechState) {
-                InboxSpeechState.Idle -> Text(
-                    when {
-                        !hasMicPermission && micDenied ->
-                            "上次没有授予麦克风权限。可点「重新授权麦克风」，或在系统设置里为本应用开启；也可以直接用上方输入框。"
-                        !hasMicPermission ->
-                            "语音录入需要麦克风权限（RECORD_AUDIO）。点「授权麦克风」并允许后会自动开始录音；也可以直接用上方输入框。"
-                        else ->
-                            "按一下「开始录音」说中文，说完按「停止并识别」；识别结果会自动存入上面的收件箱。"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 InboxSpeechState.Listening -> Text(
                     "正在聆听，请说中文…",
                     style = MaterialTheme.typography.bodyMedium,

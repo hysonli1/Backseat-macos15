@@ -28,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -360,41 +361,71 @@ internal fun KeyCapButton(
     minHeight: Dp = 56.dp,
 ) {
     val alpha = if (enabled) 1f else 0.38f
-    Surface(
-        onClick = onClick,
-        modifier = modifier
-            .heightIn(min = minHeight)
-            .semantics { contentDescription = kind.accessibilityLabel },
-        enabled = enabled,
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Text(
-                text = kind.symbol,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha),
-                maxLines = 1,
-                overflow = TextOverflow.Clip,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = kind.caption,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+    val baseModifier = modifier
+        .heightIn(min = minHeight)
+        .semantics {
+            contentDescription = kind.accessibilityLabel
+            if (kind == KeyKind.BACKSPACE) {
+                onClick(label = "删除一个字符") {
+                    if (enabled) {
+                        onClick()
+                        true
+                    } else {
+                        false
+                    }
+                }
+            }
         }
+    if (kind == KeyKind.BACKSPACE) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = baseModifier.repeatableKeyPress(enabled = enabled, onPress = onClick),
+        ) {
+            KeyCapContent(kind = kind, alpha = alpha)
+        }
+    } else {
+        Surface(
+            onClick = onClick,
+            enabled = enabled,
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = baseModifier,
+        ) {
+            KeyCapContent(kind = kind, alpha = alpha)
+        }
+    }
+}
+
+@Composable
+private fun KeyCapContent(kind: KeyKind, alpha: Float) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            text = kind.symbol,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha),
+            maxLines = 1,
+            overflow = TextOverflow.Clip,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = kind.caption,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

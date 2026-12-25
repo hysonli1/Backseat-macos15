@@ -574,3 +574,12 @@ apps/android/app/src/main/java/dev/backseat/android/
 - **协议**：Android `BackseatApi.prompt/setInput` 增加 `sendKey`；Mac `/api/prompt`、`/api/input` 读取可选 `sendKey`（缺省 `enter`，兼容 iOS），`Keyboard.paste` 支持指定发送组合键；`/api/key` 与 WebSocket 的 ensureInput 列表补 `ctrl+enter` / `alt+enter`。Mac app 已重建并替换 `/Applications/Backseat.app`、重启连接。
 - **截图**：设置行 `/private/tmp/settings-send-shortcut.png`，选项 `/private/tmp/settings-send-options.png`。
 - **未做**：长按退格连删 + 审批/收件箱/Mac 输入框文案精简仍待用户确认；审批页目前只接 Claude Code PermissionRequest hook，DSH 原生工具审批尚未接入。
+
+
+### 第三十六波 退格长按连删 + 收件箱/Mac 输入框文案精简（2026-12-25 15:51）
+
+- **长按退格连删**：新增 `feature/keys/KeyRepeat.kt` 的 `Modifier.repeatableKeyPress`：按下立即触发一次，400ms 后每 80ms 触发，松手/取消/禁用/离开立即停；主屏 `CompactKeyCap`（退格）和完整按键表 `KeyCapButton` 都接入；读屏保留「删除一个字符」onClick。`HomeKeysSection` 每次触发带震动。
+- 真机验证（Mac 已恢复辅助功能）：先经 Mac `/api/input` 写入 `abcdef`，长按退格约 1.5s 后输入框只剩换行；`abcd` 上连续点两次退格剩 `ab`；长按期间 Android 每 80ms 有震动记录。测试后已清空 Mac 输入框。
+- **收件箱精简**：删除标题副标题、已连接提示、输入框 placeholder、空态长句、全部发送说明、隐私长段落、语音引擎说明、单条未连接提示；离线提示改「离线，连上 Mac 后发送」，label 改「记一条灵感」，空态「暂无内容」，权限提示「需要麦克风权限」；成功提示缩短。紧凑子页隐藏重复的「灵感收件箱」标题。
+- **Mac 输入框精简**：删除空输入/未写入/刷新/连接说明提示、底部整段操作说明（含 MainActivity 里的版本）、重复读取 notice；只保留不可读警告「当前 App 读不到输入框，仍可写入或发送」和连接不可用短提示；placeholder 改「输入要写入 Mac 的文字」，支持文本「N 字 · 未写入」，按钮「写入编辑」→「仅写入」；紧凑子页传 `title=""` 隐藏重复标题。
+- 真机截图：`/private/tmp/inbox-clean2.png`、`/private/tmp/mac-input-clean3.png`；单测通过。
