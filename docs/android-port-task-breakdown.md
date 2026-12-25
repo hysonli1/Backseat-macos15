@@ -486,3 +486,10 @@ apps/android/app/src/main/java/dev/backseat/android/
 - **真实审批通知内联按钮验证**：再次临时 `remote=true` + `/hook/PermissionRequest`（`echo notification-inline-test`）→ 手机通知栏长按「需要审批 · tmp」展开 → 点击「拒绝」→ hook 返回 `{"behavior":"deny","message":"用户在手表上拒绝了这个操作"}`，pending 清空，通知记录消失，Mac 日志 `已拒绝`；随后恢复 `remote=false`。**通知内联按钮真实点击已通过**，未执行真实命令。
 - **后台/息屏语音测试**：按住说话时 `VoiceForegroundService` 进入前台且通知 `正在说话` 带 3 个动作，松手后服务退出；但普通按住期间按 Home 会被系统取消触摸手势，服务随之停止。这是外部触摸被取消的正常行为，不代表前台服务失效；要验证真正的后台/息屏语音，需要让 App 进入「外部录音」（TalkBack 单点开始）后按 Home / 息屏，再通过通知动作结束或取消。
 - **用户范围**：release 暂时不需要（开源项目、当前 debug 构建即可）；本地 keystore/properties 保留在机器上且被 gitignore，不入库。
+
+
+### 第二十七波 后台/息屏语音范围确认（2026-12-25 14:41）
+
+- 用户确认：平时解锁后使用，手机不开息屏显示；**后台/息屏语音不测试**。
+- 设计澄清：当前没有「锁屏音乐条」式的从锁屏启动录音入口；`VoiceForegroundService` 只在 App 内按住说话后保护已开始的一轮录音，通知动作是结束并发送 / 取消 / 打开。iOS 也没有锁屏按住说话入口。若要做锁屏快捷录音，属于新功能，超出本次「基本功能对齐、不加新功能」范围。
+- 文档：README 待办移除后台/息屏语音验收，标记为不做；通知内联按钮已完成验证。

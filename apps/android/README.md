@@ -81,9 +81,9 @@ adb shell getprop ro.build.version.release
 
 ## 还没有做 / 待完善
 
-- 真机验收：后台/息屏按住说话（普通按住时切后台会被系统取消触摸手势；需用 TalkBack 单点开始进入外部录音后再测；通知内联按钮已在 HyperOS 长按展开后验证）
 - 平板横屏 / 宽屏最新 UI（等连接平板后再做；手机不考虑横屏）
 - VoiceMode「发送 →」真实点击（会向 Mac 前台应用发送回车，暂未向当前 DSH 会话发测试消息）
+- 不做（用户决定）：后台/息屏语音验收（当前没有锁屏入口；前台服务只保护已开始的一轮录音）；release 签名暂缓
 - 可选项：Compose / Robolectric 仪器测试、更多手势单测；触摸延迟暂不处理
 
 当前版本：**0.2.0**（versionCode 2）。触控板与语音逐帧诊断日志只在 debug 构建输出（`BackseatTrackpad` / `BackseatVoice`）；release 构建自动关闭。
