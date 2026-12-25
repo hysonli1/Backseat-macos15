@@ -375,3 +375,12 @@ apps/android/app/src/main/java/dev/backseat/android/
   - `SettingsControlsSection`：iOS 顺序先鼠标灵敏度、三指轻扫、四指轻扫；Android 额外滚动灵敏度、触觉反馈放同卡片下面用分隔线隔开；鼠标/滚动灵敏度改为标题+值行+细 Slider（左「慢」右「快」，自定义圆形 thumb，深浅色下都可读）；三指/四指由大下拉框改为整行选择器（标题 + 当前值 + ▾，点击整行弹 `DropdownMenu`）；新增底部 iOS 手势说明 footer。
   - 真机验证（Xiaomi 23078RKD5C / Android 16 / 深色）：`/private/tmp/phone-settings-new2.png`（外观/快捷短语/目标应用/触控板顶部）、`/private/tmp/phone-settings-bottom.png`（连接/离开电脑模式/工具/解除配对/安全说明）。70 个单测通过；手机 smoke `--skip-install --walk-tabs` 通过（新设置页仍包含外观 / 解除配对锚点）。
   - 说明：旧 `SettingsControlsSection` 的说明文案被收敛到 footer；设置项语义和回调不变；表盘/宽度重新使用分组布局。
+
+
+### 第十六波 深色提亮 + 触控板两指滚动卡顿定位（2026-12-25 12:57）
+
+- **深色模式提亮一档**（`BackseatDarkColors` / `BackseatDarkColorScheme`）：背景 `#0B0B0C→#101012`、卡片 `#1C1C1E→#222225`、按键 `#26262A→#2E2E33`、raised `#2B2B2B→#333338`、raisedLine `#3D3D3D→#48484E`、sunken `#0E0E0E→#151518`、line `#2A2A2F→#34343A`、pad `#131315→#19191C`、padLine `#212121→#2D2D32`、padDot `#262626→#3A3A3F`，textSoft/text2/text3 也略提亮；surfaceBright / surfaceContainer 系列同步。真机截图 `/private/tmp/phone-dark-lighter.png`，用户已确认使用。
+- **抓日志**：`TrackpadGestures.kt` / `TrackpadInputSender.kt` 加 `BackseatTrackpad` debug 日志（指针数、twoMode 判定与证据、每帧 delta、WS/HTTP 发送、fling、socket 状态）。日志保存 `/private/tmp/trackpad-logcat-2.txt`（修复前）、`-4.txt`（1.6 修复后）、`-5.txt`（1.65）。
+- **原因 1：WebSocket 每约 20 秒断开**。修复前日志 `12:40:51.007` / `12:41:11.543` / `12:41:32.187` 三次 `EOFException`，间隔约 20.5s，与 OkHttp `pingInterval=20s` 一致；断线期间滚动退到 HTTP 并出现 30fps 卡顿（12:41:11.79 一次滚动正好撞上）。修复：`InputSocketClient` 去掉客户端 ping，保留自动重连。验证：页面静置 25s 连接保持 ESTABLISHED；后续 28 次手势期间无 socket 事件；滚动帧全部走 WS。
+- **原因 2：两指滚动误判为捏合**。修复前 25 次两指手势 11 次 PINCH、无滚动帧（如 `pinch=33.5 pan=19.7`）。修复：判定从「逐帧 abs(dd) 累加」改为「相对两指落下的净间距变化 + 净质心平移」，并要求连续两帧满足捏合候选才进入 PINCH；`PINCH_DOMINANCE` 先设 1.6，再按用户试用依次试 2.0 / 1.8 / 1.7 / 1.6，最终采用 **1.65**。1.65 版日志（`-5.txt`）：28 次手势，24 次 twoMode 判定中 22 SCROLL / 2 PINCH，无 socket 断开；用户确认使用 1.65。
+- 说明：`ZOOM_GAIN` 未改（仍是 1.2，仅调捏合识别门槛）；`trackpadLog` 仍是逐帧 debug 日志，发布前可关闭。手机当前安装 1.65 版本。单元测试 70 通过。

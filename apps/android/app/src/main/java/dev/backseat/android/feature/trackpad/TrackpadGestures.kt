@@ -53,8 +53,9 @@ internal const val MULTI_FINGER_SWIPE_THRESHOLD_DP = 40f
  * 捏合 / 滚动判定系数：两指「净间距变化」必须明显大于整体平移才算捏合。
  * 用净间距（相对两指刚落下时）而不是逐帧 abs(dd) 累加，避免两指异步移动/采样抖动
  * 把正常的两指滚动误判成捏合；再要求连续两帧成立，真实捏合才触发。
+ * 门槛 1.65：用户试过 2.0 / 1.8 / 1.7 / 1.6 后选定的折中值。
  */
-private const val PINCH_DOMINANCE = 1.6f
+private const val PINCH_DOMINANCE = 1.65f
 
 /** Mac 的 `click.state` 取值上限（服务端会 clamp 到 1..3）。 */
 private const val MAX_CLICK_STATE = 3
