@@ -1,6 +1,7 @@
 package dev.backseat.android.feature.trackpad
 
 import android.os.SystemClock
+import android.util.Log
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -16,6 +17,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+/** 触控板调试日志（仅 debug 构建）：`adb logcat -s BackseatTrackpad` 可查看。 */
+internal const val TRACKPAD_LOG_TAG = "BackseatTrackpad"
+
+internal fun trackpadLog(message: String) {
+    Log.d(TRACKPAD_LOG_TAG, message)
+}
 
 /** 双指捏合 → 缩放的增益（与 iOS 端一致）：两指距离增大 1px，zoom 量约 1.2。 */
 internal const val ZOOM_GAIN = 1.2f
@@ -41,8 +49,12 @@ internal const val FLING_LIVE_WINDOW_MS = 80L
 /** 三/四指轻扫的触发距离（指心累计位移，单位 dp）：超过它才触发一次动作。 */
 internal const val MULTI_FINGER_SWIPE_THRESHOLD_DP = 40f
 
-/** 捏合 / 滚动判定系数：两指间距变化明显大于整体平移才算捏合（与 iOS 端一致）。 */
-private const val PINCH_DOMINANCE = 1.3f
+/**
+ * 捏合 / 滚动判定系数：两指「净间距变化」必须明显大于整体平移才算捏合。
+ * 用净间距（相对两指刚落下时）而不是逐帧 abs(dd) 累加，避免两指异步移动/采样抖动
+ * 把正常的两指滚动误判成捏合；再要求连续两帧成立，真实捏合才触发。
+ */
+private const val PINCH_DOMINANCE = 1.6f
 
 /** Mac 的 `click.state` 取值上限（服务端会 clamp 到 1..3）。 */
 private const val MAX_CLICK_STATE = 3
@@ -139,10 +151,14 @@ internal suspend fun PointerInputScope.detectTrackpadGestures(
         var pinchAccum = 0f
         var panAccum = 0f
         var lastDistance = -1f
+        var twoStartDistance = -1f
+        var twoStartCentroid = Offset.Zero
+        var pinchEvidence = 0
         var velocity = Offset.Zero
         var lastMoveTime = downTime
         var scrollSent = false
         var zoomSent = false
+        var scrollFrames = 0
 
         // 三/四指轻扫：从首次出现 3 指起累计指心位移，整次手势最多触发一次。
         var multiTravel = Offset.Zero
@@ -181,6 +197,9 @@ internal suspend fun PointerInputScope.detectTrackpadGestures(
 
                 val pressed = event.changes.count { it.pressed }
                 val now = event.changes.maxOfOrNull { it.uptimeMillis } ?: endTime
+                if (pressed != prevPressed) {
+                    trackpadLog("gesture pointers=$pressed peak=$peakPointers mode=$twoMode scrollSent=$scrollSent dragDown=$dragDown t=$now")
+                }
 
                 if (pressed > 0) {
                     peakPointers = max(peakPointers, pressed)
@@ -250,8 +269,11 @@ internal suspend fun PointerInputScope.detectTrackpadGestures(
                                 if (prevPressed != 2) {
                                     // 两指组合刚形成（或换了一根手指）：重新取基准，避免距离跳变。
                                     lastDistance = d
+                                    twoStartDistance = d
+                                    twoStartCentroid = centroidPosition(event.changes)
                                     pinchAccum = 0f
                                     panAccum = 0f
+                                    pinchEvidence = 0
                                 }
                                 val dd = if (lastDistance >= 0f) d - lastDistance else 0f
                                 lastDistance = d
@@ -260,15 +282,26 @@ internal suspend fun PointerInputScope.detectTrackpadGestures(
 
                                 when (twoMode) {
                                     TwoFingerMode.UNDECIDED -> {
-                                        pinchAccum += abs(dd)
-                                        panAccum += delta.getDistance()
-                                        if (max(pinchAccum, panAccum) > touchSlop) {
-                                            twoMode = if (sender.socketReady && pinchAccum > panAccum * PINCH_DOMINANCE) {
+                                        // 用相对两指落下的净位移判定：真实捏合会让净间距持续增大/缩小，
+                                        // 两指滚动的异步采样抖动会在一两帧内互相抵消。
+                                        pinchAccum = abs(d - twoStartDistance)
+                                        panAccum = (centroidPosition(event.changes) - twoStartCentroid).getDistance()
+                                        val pinchCandidate = pinchAccum > touchSlop &&
+                                            pinchAccum > panAccum * PINCH_DOMINANCE
+                                        if (pinchCandidate) pinchEvidence += 1 else pinchEvidence = 0
+                                        if (panAccum > touchSlop || (sender.socketReady && pinchCandidate && pinchEvidence >= 2)) {
+                                            twoMode = if (
+                                                sender.socketReady && pinchCandidate && pinchEvidence >= 2
+                                            ) {
                                                 TwoFingerMode.PINCH
                                             } else {
                                                 // WS 未连接时不进入捏合（缩放被禁用），两指动作只做滚动。
                                                 TwoFingerMode.SCROLL
                                             }
+                                            trackpadLog(
+                                                "twoMode=$twoMode pinch=$pinchAccum pan=$panAccum slop=$touchSlop " +
+                                                    "evidence=$pinchEvidence ws=${sender.socketReady} t=$now",
+                                            )
                                             velocity = Offset.Zero
                                             lastMoveTime = now
                                         }
@@ -284,9 +317,14 @@ internal suspend fun PointerInputScope.detectTrackpadGestures(
 
                                     TwoFingerMode.SCROLL -> {
                                         if (delta != Offset.Zero) {
+                                            val dt = (now - lastMoveTime).coerceAtLeast(1L)
+                                            scrollFrames += 1
+                                            trackpadLog(
+                                                "scroll#$scrollFrames t=$now dt=$dt delta=(${delta.x},${delta.y}) " +
+                                                    "gain=$scrollGain ws=${sender.socketReady} pressed=$pressed",
+                                            )
                                             sender.scrollBy(-delta.x * scrollGain, -delta.y * scrollGain)
                                             scrollSent = true
-                                            val dt = (now - lastMoveTime).coerceAtLeast(1L)
                                             lastMoveTime = now
                                             // 平滑后的手指速度（px/s），方向与手指位移一致。
                                             val instX = delta.x / dt * 1000f
@@ -364,6 +402,10 @@ internal suspend fun PointerInputScope.detectTrackpadGestures(
         }
 
         val duration = endTime - downTime
+        trackpadLog(
+            "gesture end dur=$duration peak=$peakPointers travel=$travel scrollFrames=$scrollFrames " +
+                "scrollSent=$scrollSent mode=$twoMode ws=${sender.socketReady} dragCanceled=$dragCanceled",
+        )
         val isTap = duration in 0..TAP_MAX_DURATION_MS && travel <= touchSlop &&
             !dragDown && !dragCanceled
 
@@ -388,6 +430,10 @@ internal suspend fun PointerInputScope.detectTrackpadGestures(
                     } else {
                         Offset.Zero
                     }
+                    trackpadLog(
+                        "scroll release live=$live velocity=(${velocity.x},${velocity.y}) " +
+                            "fling=(${clampDelta(fling.x)},${clampDelta(fling.y)}) t=${SystemClock.uptimeMillis()}",
+                    )
                     sender.fling(clampDelta(fling.x), clampDelta(fling.y))
                 }
             }
@@ -447,6 +493,19 @@ private fun centroidDelta(changes: List<PointerInputChange>): Offset {
     }
     if (pressed == 0) return Offset.Zero
     return Offset(sum.x / pressed, sum.y / pressed)
+}
+
+/** 当前仍按下的各指的质心位置（px）；用于两指捏合/滚动的净平移判定。 */
+private fun centroidPosition(changes: List<PointerInputChange>): Offset {
+    var sum = Offset.Zero
+    var pressed = 0
+    for (change in changes) {
+        if (change.pressed) {
+            sum += change.position
+            pressed += 1
+        }
+    }
+    return if (pressed == 0) Offset.Zero else sum / pressed.toFloat()
 }
 
 /** 当前两指间距（px）；不是正好两指按下时返回 0。 */

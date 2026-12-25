@@ -109,23 +109,26 @@ val BackseatLightColors: BackseatColors = BackseatColors(
     dangerText = Color(0xFFC22E26),
 )
 
-/** 深色色板：近黑底 / #1C1C1E 卡片 / 更亮的珊瑚橙文字强调色（对应 iOS `P` 深色列）。 */
+/**
+ * 深色色板：在 iOS 深色列基础上整体抬亮一档（背景 #101012 / 卡片 #222225 / 按键 #2E2E33），
+ * 让对比度偏弱的 Android 屏幕也能看清层级；文字强调色保持明亮珊瑚橙。
+ */
 val BackseatDarkColors: BackseatColors = BackseatColors(
     isDark = true,
-    bg = Color(0xFF0B0B0C),
-    card = Color(0xFF1C1C1E),
-    key = Color(0xFF26262A),
-    raised = Color(0xFF2B2B2B),
-    raisedLine = Color(0xFF3D3D3D),
-    sunken = Color(0xFF0E0E0E),
-    line = Color(0xFF2A2A2F),
-    pad = Color(0xFF131315),
-    padLine = Color(0xFF212121),
-    padDot = Color(0xFF262626),
+    bg = Color(0xFF101012),
+    card = Color(0xFF222225),
+    key = Color(0xFF2E2E33),
+    raised = Color(0xFF333338),
+    raisedLine = Color(0xFF48484E),
+    sunken = Color(0xFF151518),
+    line = Color(0xFF34343A),
+    pad = Color(0xFF19191C),
+    padLine = Color(0xFF2D2D32),
+    padDot = Color(0xFF3A3A3F),
     text = Color(0xFFFFFFFF),
-    textSoft = Color(0xFFC9C9C9),
-    text2 = Color(0xFF9A9AA0),
-    text3 = Color(0xFF8E8E94),
+    textSoft = Color(0xFFD1D1D4),
+    text2 = Color(0xFFA8A8AE),
+    text3 = Color(0xFF96969C),
     accent = Color(0xFFE08A6D),
     accentFill = Color(0xFFC8603F),
     ok = Color(0xFF34A85E),
@@ -186,13 +189,13 @@ val BackseatLightColorScheme: ColorScheme = lightColorScheme(
 )
 
 /**
- * 深色 Material3 语义色：近黑背景 #0B0B0C、#1C1C1E 卡片、亮珊瑚橙 primary。
+ * 深色 Material3 语义色：抬亮后的深色背景 #101012、#222225 卡片、亮珊瑚橙 primary。
  *
  * - 深色下 primary 用更亮的 #E08A6D 并配深色 `onPrimary`，让文字强调和按钮对比都足够。
  * - `secondaryContainer` = 暗珊瑚色，选中态仍带 iOS 的珊瑚调。
- * - `surfaceContainerHighest` 设为卡片色 #1C1C1E，不显式指定颜色的 Card 也是 iOS 深色卡片；
- *   对话框 / 菜单这类 `surfaceContainerHigh` 保持稍亮的 #26262A。
- * - `outline` 比 iOS 的 line 略亮（#4A4A50），保证 OutlinedButton / 输入框描边在深色下可见。
+ * - `surfaceContainerHighest` 设为卡片色 #222225，不显式指定颜色的 Card 也是 iOS 深色卡片；
+ *   对话框 / 菜单这类 `surfaceContainerHigh` 保持稍亮的 #2E2E33。
+ * - `outline` 比 iOS 的 line 略亮（#5A5A61），保证 OutlinedButton / 输入框描边在深色下可见。
  */
 val BackseatDarkColorScheme: ColorScheme = darkColorScheme(
     primary = BackseatDarkColors.accent,
@@ -221,16 +224,16 @@ val BackseatDarkColorScheme: ColorScheme = darkColorScheme(
     onError = Color(0xFF5C0F0A),
     errorContainer = BackseatDarkColors.dangerBg,
     onErrorContainer = Color(0xFFFFDAD6),
-    outline = Color(0xFF4A4A50),
+    outline = Color(0xFF5A5A61),
     outlineVariant = BackseatDarkColors.raisedLine,
     scrim = Color.Black,
-    surfaceBright = Color(0xFF2C2C2E),
-    surfaceContainerLowest = Color(0xFF131315),
-    surfaceContainerLow = Color(0xFF1C1C1E),
-    surfaceContainer = Color(0xFF1E1E20),
-    surfaceContainerHigh = Color(0xFF26262A),
-    surfaceContainerHighest = Color(0xFF1C1C1E),
-    surfaceDim = Color(0xFF0B0B0C),
+    surfaceBright = Color(0xFF3A3A3F),
+    surfaceContainerLowest = Color(0xFF18181B),
+    surfaceContainerLow = Color(0xFF222225),
+    surfaceContainer = Color(0xFF252528),
+    surfaceContainerHigh = Color(0xFF2E2E33),
+    surfaceContainerHighest = Color(0xFF222225),
+    surfaceDim = Color(0xFF101012),
 )
 
 /** iOS 风格的大圆角（连续圆角的近似）：卡片 16dp、对话框 / 大面板 22dp、超大 28dp。 */

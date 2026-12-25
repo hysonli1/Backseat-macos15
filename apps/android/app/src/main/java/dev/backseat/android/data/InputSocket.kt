@@ -123,7 +123,10 @@ object InputSocketProtocol {
  *    由调用方决定是否回退 HTTP。
  *  - [close] 取消重连协程、关闭连接并释放专用 OkHttpClient 资源；之后不再重连。
  *
- * 独立 OkHttpClient：长读超时（0）+ 20s ping 保活，与 HTTP 的 12s 超时互不影响。
+ * 独立 OkHttpClient：长读超时（0），与 HTTP 的 12s 超时互不影响。
+ * 不启用客户端 WebSocket ping：Mac 的 NWProtocolWebSocket 在 `autoReplyPing` 下与 OkHttp ping
+ * 组合会每约 20s 以 EOFException 断开（真机日志实测 12:40:51 / 12:41:11 / 12:41:32），
+ * 断线期间的滚动会退回 HTTP 产生卡顿；局域网连接改为依赖 TCP 断线检测与自动重连。
  */
 class InputSocketClient(
     host: String,
@@ -142,7 +145,6 @@ class InputSocketClient(
         .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .writeTimeout(WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        .pingInterval(PING_INTERVAL_SECONDS, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
@@ -371,7 +373,6 @@ class InputSocketClient(
     private companion object {
         const val CONNECT_TIMEOUT_SECONDS = 5L
         const val WRITE_TIMEOUT_SECONDS = 8L
-        const val PING_INTERVAL_SECONDS = 20L
         const val BASE_RETRY_DELAY_MS = 500L
         const val MAX_BACKOFF_SHIFT = 5
         const val MAX_RETRY_DELAY_MS = 10_000L

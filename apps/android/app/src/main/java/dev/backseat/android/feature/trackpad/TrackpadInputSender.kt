@@ -88,6 +88,7 @@ internal class TrackpadInputSender(
 
     private val monitor: Job = scope.launch {
         socket.state.collect { state ->
+            trackpadLog("socket state=$state")
             if (state is InputSocketState.Connected) {
                 onSocketConnected()
             } else if (state is InputSocketState.Disconnected) {
@@ -106,6 +107,7 @@ internal class TrackpadInputSender(
                 // 离开界面 / scope 取消：不要吞掉取消，也不要报成网络错误。
                 throw e
             } catch (e: Exception) {
+                trackpadLog("command error ${command::class.simpleName}: ${e.message}")
                 onError(e.message ?: "网络错误")
             } finally {
                 onCommandDone(command)
@@ -129,7 +131,12 @@ internal class TrackpadInputSender(
             }
 
             is Command.Scroll -> {
-                if (socketSend(InputSocketProtocol.scroll(command.dx, command.dy))) {
+                val sent = socketSend(InputSocketProtocol.scroll(command.dx, command.dy))
+                trackpadLog(
+                    "send scroll dx=${command.dx} dy=${command.dy} via=${if (sent) "ws" else "http"} " +
+                        "socket=${socket.state.value::class.simpleName} t=${SystemClock.uptimeMillis()}",
+                )
+                if (sent) {
                     onStatus("滚动")
                 } else {
                     api.scroll(host, port, token, dx = command.dx, dy = command.dy)
@@ -154,7 +161,12 @@ internal class TrackpadInputSender(
 
             is Command.Fling -> {
                 // 仅 WebSocket：HTTP 回退发送大段 fling 会变成一次性大滚动，没有平滑惯性。
-                if (socketSend(InputSocketProtocol.fling(command.dx, command.dy))) onStatus("惯性滚动")
+                val sent = socketSend(InputSocketProtocol.fling(command.dx, command.dy))
+                trackpadLog(
+                    "send fling dx=${command.dx} dy=${command.dy} via=${if (sent) "ws" else "dropped"} " +
+                        "t=${SystemClock.uptimeMillis()}",
+                )
+                if (sent) onStatus("惯性滚动")
             }
 
             Command.Down -> {
