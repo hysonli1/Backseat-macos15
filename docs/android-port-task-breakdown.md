@@ -505,3 +505,13 @@ apps/android/app/src/main/java/dev/backseat/android/
 - **设置页 footer**：目标应用、触控板、离开电脑、工具、安全说明、版本号均缩短；快捷短语 footer 缩短为「打开开关才显示在主屏；拖右侧把手排序」。
 - **麦克风测试页**：顶部说明、底部说明、权限重复「已授权」、最近一轮空态和开始提示均缩短。
 - **验证**：`./gradlew :app:assembleDebug :app:testDebugUnitTest` 通过；安装/截图时手机 USB 断开，真机视觉与震动尚待重连后复测。
+
+
+### 第二十九波 震动修复 + 按钮舒适度 + 文字排版（2026-12-25 14:51）
+
+- **震动不生效根因**：AndroidManifest 缺少 `android.permission.VIBRATE`，`LocalHapticFeedback.performHapticFeedback` 实际没有执行。补权限后真机 `dumpsys vibrator_manager` 在落指时出现新的 `dev.backseat.android` 触摸震动记录（effectId=0 / CLICK MEDIUM，约 80ms）；主屏与宽屏 TalkTab 的 onStart 均已调用 `HapticFeedbackType.LongPress`，VoiceMode 原有。注：ADB 第一次注入的触摸偶尔会丢，需重试。
+- **按住按钮高度**：`HomeTalkBar` 胶囊 54dp → **60dp**（手机竖屏主屏），VoiceMode 300dp 上限不变。
+- **触控板提示**：内嵌主屏触控板恢复说明，但每个功能单独一行：单指移动 / 轻点单击 / 双指滚动·捏合缩放 / 双指轻点右键 / 长按拖动 / 三指轻扫：… / 四指轻扫：…；颜色改为 `text3`（更淡），全屏触控板详细说明不变。
+- **设置页文字**：`IosSettingsSection` footer 颜色从 `text2` 降到 `text3`、字号 13→12sp；上一波已缩短的 footer 保留，整体更不抢主体。
+- **按钮文字加粗**：按键键帽的 caption 增加 SemiBold；快捷短语「管理」、短语页「＋ 添加短语」加粗为 SemiBold；其他原本已 SemiBold/Bold 的按钮（切换模式、全屏、按住说话）保持不变。
+- **真机截图**：主屏 `/private/tmp/home-text-trim2.png`（按钮变高、触控板一行一项、无底部空闲提示）；设置页 `/private/tmp/settings-footer-trim.png`（footer 更淡更小）；震动记录见 `dumpsys vibrator_manager`（14:50:22.553 设备时钟，约等于主机 14:50:17.5 落指时刻）。

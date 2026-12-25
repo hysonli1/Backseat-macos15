@@ -230,7 +230,7 @@ internal fun HomePhraseCard(
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     modifier = Modifier.height(36.dp),
                 ) {
-                    Text("管理", style = MaterialTheme.typography.labelLarge)
+                    Text("管理", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 }
             }
             Spacer(Modifier.height(2.dp))

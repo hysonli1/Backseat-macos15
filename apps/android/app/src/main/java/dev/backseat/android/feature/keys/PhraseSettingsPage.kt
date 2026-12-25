@@ -271,6 +271,7 @@ private fun IosSettingsRowAdd(onClick: () -> Unit) {
             text = "＋ 添加短语",
             color = colors.accent,
             fontSize = 17.sp,
+            fontWeight = FontWeight.SemiBold,
             modifier = Modifier.fillMaxWidth(),
         )
     }

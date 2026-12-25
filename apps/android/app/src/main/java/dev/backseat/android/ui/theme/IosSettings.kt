@@ -80,8 +80,8 @@ fun IosSettingsSection(
         if (!footer.isNullOrBlank()) {
             Text(
                 text = footer,
-                color = colors.text2,
-                fontSize = 13.sp,
+                color = colors.text3,
+                fontSize = 12.sp,
                 lineHeight = 18.sp,
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 7.dp),
             )

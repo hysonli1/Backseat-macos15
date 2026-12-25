@@ -362,7 +362,7 @@ fun TrackpadScreen(
                         } else {
                             MaterialTheme.typography.bodyMedium
                         },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (embedded) colors.text3 else MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                         lineHeight = if (embedded) 17.sp else 22.sp,
                     )
@@ -515,8 +515,16 @@ private fun padHintText(
 ): String {
     if (!enabled) return "先配对并连接 Mac，再使用触控板"
     if (embedded) {
-        // 主屏内嵌卡片只保留「在此滑动」；手势说明收进全屏触控板，避免主屏文字过多。
-        return ""
+        // 每个功能单独一行，方便一眼扫完；全屏触控板仍用原来的详细说明。
+        return buildString {
+            appendLine("单指移动")
+            appendLine("轻点单击")
+            appendLine("双指滚动 / 捏合缩放")
+            appendLine("双指轻点右键")
+            appendLine("长按拖动")
+            append("三指轻扫：${settings.threeFingerAction.label}\n")
+            append("四指轻扫：${settings.fourFingerAction.label}")
+        }
     }
     return if (wsReady) {
         "单指移动指针，轻点单击\n按住 0.45 秒后拖动 = 拖拽\n两指滑动滚动，捏合缩放\n两指轻点 = 右键\n" +

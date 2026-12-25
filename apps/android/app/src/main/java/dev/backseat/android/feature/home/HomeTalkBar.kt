@@ -195,7 +195,7 @@ internal fun HomeTalkBar(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp)
+                .height(60.dp)
                 .clip(CircleShape)
                 .background(pillBackground)
                 .border(
