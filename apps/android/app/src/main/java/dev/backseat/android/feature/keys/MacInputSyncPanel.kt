@@ -421,9 +421,7 @@ fun MacInputSyncPanelContent(
 
             when {
                 !enabled -> HintLine("连接 Mac 后可用")
-                state.fetched && !state.readable -> WarningBox(
-                    "当前 App 读不到输入框，仍可起草后写入或发送",
-                )
+                state.fetched && !state.readable -> WarningBox("当前 App 读不到输入框")
             }
 
             state.conflictRemoteText?.let { remoteText ->
@@ -435,25 +433,21 @@ fun MacInputSyncPanelContent(
                 Spacer(Modifier.height(8.dp))
             }
 
+            val ghostColor = colors.text3.copy(alpha = if (colors.isDark) 0.42f else 0.38f)
             if (textFieldValue != null && onTextFieldValueChange != null) {
                 OutlinedTextField(
                     value = textFieldValue,
                     onValueChange = onTextFieldValueChange,
                     modifier = Modifier.fillMaxWidth(),
                     enabled = enabled,
-                    label = { Text("编辑内容") },
-                    placeholder = { Text("输入要写入 Mac 的文字，停手 0.8s 自动同步") },
+                    placeholder = { Text("输入文字…", color = ghostColor) },
                     minLines = 3,
                     maxLines = 8,
                     shape = RoundedCornerShape(13.dp),
                     supportingText = {
                         Text(
-                            text = "${textFieldValue.text.length} 字" + when {
-                                state.conflictRemoteText != null -> " · 有冲突待处理"
-                                dirty -> " · 待同步"
-                                state.realtimePush -> " · 实时双向同步"
-                                else -> ""
-                            },
+                            text = "${textFieldValue.text.length} 字",
+                            color = colors.text3,
                         )
                     },
                 )
@@ -463,14 +457,14 @@ fun MacInputSyncPanelContent(
                     onValueChange = onDraftChange,
                     modifier = Modifier.fillMaxWidth(),
                     enabled = canOperate,
-                    label = { Text("编辑内容") },
-                    placeholder = { Text("输入要写入 Mac 的文字") },
+                    placeholder = { Text("输入文字…", color = ghostColor) },
                     minLines = 3,
                     maxLines = 6,
                     shape = RoundedCornerShape(13.dp),
                     supportingText = {
                         Text(
-                            text = "${state.draft.length} 字" + if (dirty) " · 未写入" else "",
+                            text = "${state.draft.length} 字",
+                            color = colors.text3,
                         )
                     },
                 )

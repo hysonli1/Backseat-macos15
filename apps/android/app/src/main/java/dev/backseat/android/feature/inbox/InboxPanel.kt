@@ -437,7 +437,7 @@ fun InboxPanel(
                     )
                 } else {
                     Text(
-                        text = "仅存本机 · ${items.size}/${InboxStore.MAX_ITEMS}",
+                        text = "${items.size}/${InboxStore.MAX_ITEMS}",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.text2,
                         modifier = Modifier.weight(1f),
@@ -452,24 +452,6 @@ fun InboxPanel(
                 }
             }
             Spacer(Modifier.height(6.dp))
-
-            // 离线冷静提示（不是报错，记录功能完全正常）
-            if (!connected) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = colors.sunken,
-                    border = BorderStroke(1.dp, colors.line.copy(alpha = 0.7f)),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = "仅本机暂存 · 连上 Mac 后可按需填入或发送",
-                        color = colors.text2,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-            }
 
             // 来自纯语音模式草稿的一键转存条
             if (!quickDraftText.isNullOrBlank() && onSaveQuickDraft != null) {
@@ -576,8 +558,8 @@ fun InboxPanel(
                         modifier = Modifier.fillMaxWidth(),
                         placeholder = {
                             Text(
-                                "记一条瞬时灵感，只存在本机，不会自动发到电脑…",
-                                color = colors.text3,
+                                "记一条灵感…",
+                                color = colors.text3.copy(alpha = if (colors.isDark) 0.42f else 0.38f),
                                 fontSize = 13.5.sp,
                             )
                         },
@@ -663,11 +645,6 @@ fun InboxPanel(
                             Text("存入收件箱", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
                     }
-                    Text(
-                        text = "提示：也可以直接点输入框，用手机输入法自带语音键盘录入。",
-                        color = colors.text3,
-                        fontSize = 11.sp,
-                    )
                 }
             }
 
@@ -753,12 +730,8 @@ fun InboxPanel(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = if (activeTab == InboxTab.PENDING) {
-                            "还没有暂存的灵感。随手记下来，等想发的时候再填入或发送。"
-                        } else {
-                            "暂无已发送记录。"
-                        },
-                        color = colors.text2,
+                        text = if (activeTab == InboxTab.PENDING) "暂无灵感" else "暂无已发送",
+                        color = colors.text3,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
                     )
@@ -933,13 +906,7 @@ private fun InboxVoiceStatusLine(
 ) {
     val colors = MaterialTheme.backseatColors
     when (speechState) {
-        InboxSpeechState.Idle -> if (!hasMicPermission) {
-            Text(
-                "使用系统语音转文字需授权麦克风",
-                color = colors.text3,
-                fontSize = 11.5.sp,
-            )
-        }
+        InboxSpeechState.Idle -> Unit
         InboxSpeechState.Listening -> Text(
             "正在聆听，请说中文…",
             color = colors.accent,

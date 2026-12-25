@@ -162,12 +162,6 @@ internal fun TabletDrawerHost(
                                     .verticalScroll(rememberScrollState())
                                     .padding(horizontal = 16.dp, vertical = 10.dp),
                             ) {
-                                Text(
-                                    text = "离开电脑模式开启时，Claude Code 的审批会推送到这里；关闭则回到 Mac 对话框处理。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.text2,
-                                )
-                                Spacer(Modifier.height(12.dp))
                                 ApprovalsSection(
                                     approvals = state.pending,
                                     onDecision = vm::decideApproval,
@@ -201,13 +195,6 @@ internal fun TabletDrawerHost(
                                     enabled = state.connected,
                                     modifier = Modifier.fillMaxWidth(),
                                     title = "",
-                                )
-                                Spacer(Modifier.height(18.dp))
-                                Text(
-                                    text = "向右滑动、点击左侧遮罩空白区域或按系统返回键关闭抽屉。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.text3,
-                                    modifier = Modifier.align(Alignment.CenterHorizontally),
                                 )
                                 Spacer(Modifier.height(12.dp))
                             }
@@ -284,13 +271,6 @@ private fun TabletDrawerHeader(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        if (destination == TabletDrawerDestination.SETTINGS) {
-            Text(
-                text = "改动立即生效",
-                fontSize = 12.sp,
-                color = colors.text3,
-            )
-        }
         if (destination == TabletDrawerDestination.APPROVALS) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -377,10 +357,7 @@ internal fun TabletSettingsBody(
                     onClick = onOpenPhrases,
                 )
             }
-            IosSettingsSection(
-                title = "目标应用",
-                footer = "默认跟随 Mac 前台应用；选定后优先输入到该应用。",
-            ) {
+            IosSettingsSection(title = "目标应用") {
                 TargetPickerMenu(
                     api = vm.api,
                     host = state.host,
@@ -405,11 +382,6 @@ internal fun TabletSettingsBody(
                         "未连接"
                     },
                     valueColor = if (state.connected) colors.okText else colors.dangerText,
-                )
-                IosSettingsDivider()
-                IosSettingsRow(
-                    title = "输入到",
-                    value = state.frontApp.ifBlank { "—" },
                 )
                 if (state.pendingApprovals > 0) {
                     IosSettingsDivider()
@@ -476,7 +448,7 @@ internal fun TabletSettingsBody(
                     )
                     Spacer(Modifier.weight(1f))
                     Text(
-                        text = "局域网明文 HTTP · Backseat ${BuildConfig.VERSION_NAME}",
+                        text = "Backseat ${BuildConfig.VERSION_NAME}",
                         color = colors.text3,
                         fontSize = 12.sp,
                         maxLines = 1,
@@ -512,7 +484,6 @@ internal fun SettingsTabletLayoutSection(
 ) {
     IosSettingsSection(
         title = "平板布局",
-        footer = "与横屏中缝微柄实时同步并自动记住。",
         modifier = modifier,
     ) {
         TabletSegmentedRow(

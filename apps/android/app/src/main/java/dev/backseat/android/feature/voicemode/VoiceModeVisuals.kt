@@ -156,28 +156,21 @@ internal fun VoiceTalkButtonVisual(
                     letterSpacing = 1.5.sp,
                     textAlign = TextAlign.Center,
                 )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "松开结束并发送 · 上滑取消",
-                    color = colors.text2,
-                    fontSize = 13.5.sp,
-                    textAlign = TextAlign.Center,
-                )
             }
 
             VoiceButtonVisual.NeedsPermission -> ButtonMessage(
                 icon = { MicGlyph(color = colors.text3, modifier = Modifier.size(44.dp)) },
                 title = "需要麦克风权限",
-                hint = "点击这里授权，然后按住说话",
+                hint = "点击授权",
                 titleColor = colors.text,
-                hintColor = colors.text2,
+                hintColor = colors.text3.copy(alpha = 0.55f),
                 titleSize = 22.sp,
             )
 
             VoiceButtonVisual.Disconnected -> ButtonMessage(
                 icon = { MicGlyph(color = colors.text3, modifier = Modifier.size(44.dp)) },
                 title = "未连接 Mac",
-                hint = "连接成功后即可按住说话",
+                hint = "",
                 titleColor = colors.text2,
                 hintColor = colors.text3,
                 titleSize = 22.sp,
@@ -194,14 +187,14 @@ internal fun VoiceTalkButtonVisual(
                 title = "正在开麦…",
                 hint = "松开可取消",
                 titleColor = Color.White,
-                hintColor = Color.White.copy(alpha = 0.86f),
+                hintColor = Color.White.copy(alpha = 0.50f),
                 titleSize = 24.sp,
             )
 
             VoiceButtonVisual.Holding -> HoldingContent(
                 elapsedSeconds = elapsedSeconds,
                 title = "松开 结束",
-                subtitle = "↑ 上滑进入取消区",
+                subtitle = "上滑取消",
             )
 
             VoiceButtonVisual.CancelArmed -> ButtonMessage(
@@ -209,7 +202,7 @@ internal fun VoiceTalkButtonVisual(
                 title = "松开 取消",
                 hint = "滑回来继续说话",
                 titleColor = colors.dangerText,
-                hintColor = colors.text2,
+                hintColor = colors.text3.copy(alpha = 0.55f),
                 titleSize = 28.sp,
             )
 
@@ -222,7 +215,7 @@ internal fun VoiceTalkButtonVisual(
                     )
                 },
                 title = "正在发送…",
-                hint = "稍等片刻",
+                hint = "",
                 titleColor = colors.text,
                 hintColor = colors.text3,
                 titleSize = 22.sp,
@@ -231,7 +224,7 @@ internal fun VoiceTalkButtonVisual(
             VoiceButtonVisual.ExternalRecording -> HoldingContent(
                 elapsedSeconds = null,
                 title = if (status.contains("开麦")) "正在开麦…" else "正在说话…",
-                subtitle = "点击结束并发送",
+                subtitle = "点击结束",
             )
         }
     }
@@ -274,7 +267,7 @@ private fun HoldingContent(
         Spacer(Modifier.height(6.dp))
         Text(
             text = subtitle,
-            color = Color.White.copy(alpha = 0.86f),
+            color = Color.White.copy(alpha = 0.48f),
             fontSize = 13.sp,
             textAlign = TextAlign.Center,
         )

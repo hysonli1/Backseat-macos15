@@ -95,8 +95,6 @@ private fun RecordingOverlayContent(gesture: TalkGestureState, scoped: Boolean) 
         val waveformWidth = if (compact) 48.dp else 64.dp
         val waveformHeight = if (compact) 30.dp else 48.dp
         val timerSize = if (compact) 19.sp else 24.sp
-        val hintSize = if (compact) 11.sp else 14.sp
-        val hintPadding = if (compact) 8.dp else 16.dp
         val circleIdle = if (compact) 56.dp else 76.dp
         val circleArmed = if (compact) 68.dp else 92.dp
         val cancelBottomPadding = if (compact) 8.dp else 40.dp
@@ -152,17 +150,6 @@ private fun RecordingOverlayContent(gesture: TalkGestureState, scoped: Boolean) 
                 )
             }
 
-            if (cancelling) {
-                Spacer(Modifier.height(if (compact) 6.dp else 16.dp))
-                Text(
-                    text = "松开手指，取消并删掉这一轮的字",
-                    color = Color(0xFFC9C9CF),
-                    fontSize = hintSize,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = hintPadding),
-                )
-            }
-
             Spacer(Modifier.weight(1f))
 
             Column(
@@ -190,8 +177,8 @@ private fun RecordingOverlayContent(gesture: TalkGestureState, scoped: Boolean) 
                 }
                 Spacer(Modifier.height(if (compact) 3.dp else 10.dp))
                 Text(
-                    text = if (cancelling) "松开 取消" else "上滑到这里取消",
-                    color = if (cancelling) Color(0xFFFF8A80) else Color(0xFFD6D6DB),
+                    text = if (cancelling) "松开 取消" else "上滑取消",
+                    color = if (cancelling) Color(0xFFFF8A80) else Color.White.copy(alpha = 0.55f),
                     fontSize = cancelLabelSize,
                     fontWeight = if (cancelling) FontWeight.SemiBold else FontWeight.Normal,
                 )
@@ -224,13 +211,15 @@ private fun RecordingOverlayContent(gesture: TalkGestureState, scoped: Boolean) 
                     fontSize = bottomTitleSize,
                     fontWeight = FontWeight.Bold,
                 )
-                Spacer(Modifier.height(bottomSpacing))
-                Text(
-                    text = if (cancelling) "滑回来继续说" else "松手后文字进入电脑输入框",
-                    color = Color(0xFF9A9AA2),
-                    fontSize = bottomHintSize,
-                    textAlign = TextAlign.Center,
-                )
+                if (cancelling) {
+                    Spacer(Modifier.height(bottomSpacing))
+                    Text(
+                        text = "滑回来继续说",
+                        color = Color.White.copy(alpha = 0.48f),
+                        fontSize = bottomHintSize,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
     }

@@ -861,12 +861,6 @@ private fun ApprovalsTab(state: AppUiState, vm: BackseatViewModel) {
                     onCheckedChange = vm::setRemote,
                 )
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "离开电脑模式：Claude Code 的审批会推送到手机；关闭则回到 Mac 对话框处理。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             Spacer(Modifier.height(12.dp))
             ApprovalsSection(
                 approvals = state.pending,
@@ -916,10 +910,7 @@ private fun SettingsTab(
                 )
             }
 
-            IosSettingsSection(
-                title = "目标应用",
-                footer = "默认跟随 Mac 前台应用；选定后优先输入到该应用。",
-            ) {
+            IosSettingsSection(title = "目标应用") {
                 TargetPickerMenu(
                     api = vm.api,
                     host = state.host,
@@ -943,11 +934,6 @@ private fun SettingsTab(
                     title = "当前地址",
                     value = state.host.ifBlank { "—" } + state.port.takeIf { it.isNotBlank() }?.let { ":$it" }.orEmpty(),
                 )
-                IosSettingsDivider()
-                IosSettingsRow(
-                    title = "输入到",
-                    value = state.frontApp.ifBlank { "—" },
-                )
                 if (state.pendingApprovals > 0) {
                     IosSettingsDivider()
                     IosSettingsRow(
@@ -958,10 +944,7 @@ private fun SettingsTab(
                 }
             }
 
-            IosSettingsSection(
-                title = "离开电脑模式",
-                footer = "审批推到手机；关闭则在 Mac 处理。",
-            ) {
+            IosSettingsSection(title = "离开电脑模式") {
                 IosSettingsSwitchRow(
                     title = "离开电脑模式",
                     checked = state.remote,
@@ -969,19 +952,14 @@ private fun SettingsTab(
                 )
             }
 
-            IosSettingsSection(
-                title = "工具",
-                footer = "测试会把声音写入 Mac 当前输入框。",
-            ) {
+            IosSettingsSection(title = "工具") {
                 IosSettingsRow(
                     title = "麦克风测试",
                     onClick = onShowMicTest,
                 )
             }
 
-            IosSettingsSection(
-                footer = "局域网明文 HTTP；仅用于可信 Wi-Fi / VPN，勿暴露公网。",
-            ) {
+            IosSettingsSection {
                 IosSettingsRow(
                     title = "解除配对",
                     titleColor = colors.dangerText,

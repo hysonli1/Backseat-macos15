@@ -115,7 +115,6 @@ fun SettingsControlsSection(
 ) {
     IosSettingsSection(
         title = "触控板",
-        footer = "三指切换桌面与调度中心，四指默认关闭；可改为前进/后退。",
         modifier = modifier,
     ) {
         SensitivityRow(

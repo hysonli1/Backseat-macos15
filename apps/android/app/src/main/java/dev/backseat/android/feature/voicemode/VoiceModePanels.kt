@@ -402,23 +402,15 @@ internal fun VoiceEditableInputCard(
                             },
                     ) {
                         if (value.text.isEmpty()) {
+                            val ghostColor = colors.text3.copy(alpha = if (colors.isDark) 0.42f else 0.38f)
                             val hint = when {
                                 !connected -> "正在连接 Mac…"
-                                !hasMicPermission -> if (compact) {
-                                    "点下方授权麦克风，也可以在这里直接打字起草"
-                                } else {
-                                    "还没有麦克风权限，点右侧按钮授权；也可以在这里直接打字起草"
-                                }
-                                !readable -> "当前 Mac 应用读不出输入框，你可以在这里起草排版，保存或说话后写入"
-                                else -> if (compact) {
-                                    "点这里自由编辑、换行排版、移动光标；按住下方说话会插入到光标处"
-                                } else {
-                                    "点这里自由编辑、换行排版、移动光标；按住右侧说话会插入到光标处"
-                                }
+                                !readable -> "读不出输入框，可在此起草"
+                                else -> "点击输入…"
                             }
                             Text(
                                 text = hint,
-                                color = colors.text3,
+                                color = ghostColor,
                                 fontSize = 14.5.sp,
                                 lineHeight = 22.sp,
                             )
@@ -454,20 +446,18 @@ internal fun VoiceEditableInputCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            val footHint = when {
-                !syncNote.isNullOrBlank() -> syncNote
-                isDirty -> if (compact) "编辑中，停手 0.8s 自动保存" else "编辑中已暂停自动刷新，停手 0.8s 自动保存"
-                !readable -> if (compact) "读不出原文，保存/发送后写入" else "读不出原文时不会覆盖电脑已有文字，除非点击保存/发送"
-                else -> if (compact) "点正文落光标，说话插到光标处" else "点任意位置落光标，或用下方方向键微调；说话直接插到光标处"
+            if (!syncNote.isNullOrBlank()) {
+                Text(
+                    text = syncNote,
+                    color = colors.text3,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
             }
-            Text(
-                text = footHint,
-                color = colors.text3,
-                fontSize = 11.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
             Text(
                 text = if (compact) "光标 $cursor/$length" else "字数 $length",
                 color = colors.text2,
