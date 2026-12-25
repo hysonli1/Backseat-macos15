@@ -478,3 +478,11 @@ apps/android/app/src/main/java/dev/backseat/android/
 - **Release 签名**：生成 `apps/android/backseat-release.keystore`（PKCS12，alias `backseat`，随机强密码，均被 `.gitignore` 忽略）和 `apps/android/keystore.properties`（0600）；`./gradlew :app:assembleRelease` 成功产出 `apps/android/app/build/outputs/apk/release/app-release.apk`（7.1MB）；`apksigner verify` 通过 v2 签名。密码只存在本地 properties，**需要备份**；未在手机安装（与已装 debug 签名冲突，不能覆盖安装且不想清用户数据）。
 - **清理**：移除 MainActivity 未使用的 `TargetPickerDialog` import；修正 home README 目标 App 入口说明和 BackseatNotifications 关于深链的过期注释；README 待办列表更新。
 - **范围决定（用户）**：基本功能对齐 iOS 即可，不新增功能；不再做 Mac 地址设置、短语恢复默认、VoiceMode 左右滑、目标 App 菜单搜索/刷新、真实波形等。
+
+
+### 第二十六波 通知内联按钮真机验证 + 后台语音测试边界（2026-12-25 14:38）
+
+- **MIUI/HyperOS 通知展开方式**：不是下滑，而是**长按通知卡片**（长按后出现「关闭通知 / 更多设置」和展开的 BigText + 三个动作按钮）。之前下滑未展开的结论已更正。
+- **真实审批通知内联按钮验证**：再次临时 `remote=true` + `/hook/PermissionRequest`（`echo notification-inline-test`）→ 手机通知栏长按「需要审批 · tmp」展开 → 点击「拒绝」→ hook 返回 `{"behavior":"deny","message":"用户在手表上拒绝了这个操作"}`，pending 清空，通知记录消失，Mac 日志 `已拒绝`；随后恢复 `remote=false`。**通知内联按钮真实点击已通过**，未执行真实命令。
+- **后台/息屏语音测试**：按住说话时 `VoiceForegroundService` 进入前台且通知 `正在说话` 带 3 个动作，松手后服务退出；但普通按住期间按 Home 会被系统取消触摸手势，服务随之停止。这是外部触摸被取消的正常行为，不代表前台服务失效；要验证真正的后台/息屏语音，需要让 App 进入「外部录音」（TalkBack 单点开始）后按 Home / 息屏，再通过通知动作结束或取消。
+- **用户范围**：release 暂时不需要（开源项目、当前 debug 构建即可）；本地 keystore/properties 保留在机器上且被 gitignore，不入库。
