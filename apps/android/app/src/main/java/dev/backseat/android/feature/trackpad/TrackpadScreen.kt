@@ -1,5 +1,6 @@
 package dev.backseat.android.feature.trackpad
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,7 +26,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,7 +35,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.PointMode
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -47,6 +50,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -57,6 +61,7 @@ import dev.backseat.android.data.InputSocketProtocol
 import dev.backseat.android.data.InputSocketState
 import dev.backseat.android.data.rememberAppSettings
 import dev.backseat.android.R
+import dev.backseat.android.feature.home.CollapseGlyph
 import dev.backseat.android.ui.theme.backseatColors
 import java.util.Locale
 
@@ -97,6 +102,10 @@ fun TrackpadScreen(
     embedded: Boolean = false,
     onExpand: (() -> Unit)? = null,
     showHeader: Boolean = true,
+    headerStartPadding: Dp = 0.dp,
+    headerEndPadding: Dp = 0.dp,
+    onExitFullscreen: (() -> Unit)? = null,
+    connectionLabel: String = "",
 ) {
     val scope = rememberCoroutineScope()
     val taps = remember { TapTracker() }
@@ -139,7 +148,7 @@ fun TrackpadScreen(
         )
     }
 
-    val socketState by socket.state.collectAsState()
+    val socketState by socket.state.collectAsStateWithLifecycle()
     val wsReady = socketState is InputSocketState.Connected
 
     // 进入界面时连接 WebSocket；离开界面（或切换连接）时取消待发送帧、worker 与 WebSocket。
@@ -165,15 +174,11 @@ fun TrackpadScreen(
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val cardShape = RoundedCornerShape(24.dp)
-    val containerModifier = if (embedded) {
-        modifier
-            .fillMaxSize()
-            .clip(cardShape)
-            .background(colors.card)
-            .border(1.dp, colors.line, cardShape)
-    } else {
-        modifier.fillMaxSize()
-    }
+    val containerModifier = modifier
+        .fillMaxSize()
+        .clip(cardShape)
+        .background(colors.card)
+        .border(1.dp, colors.line, cardShape)
 
     Column(
         modifier = containerModifier.padding(
@@ -183,11 +188,12 @@ fun TrackpadScreen(
         verticalArrangement = Arrangement.spacedBy(if (embedded) 6.dp else 10.dp),
     ) {
         if (embedded) {
-            // 嵌入紧凑主屏时的卡片标题行：标题在左，「全屏」入口在右（对齐 iOS 触控板卡片）。
+            // 嵌入主屏时的卡片标题行：标题在左，「全屏」入口在右；支持接缝避让边距。
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(28.dp),
+                    .height(28.dp)
+                    .padding(start = headerStartPadding, end = headerEndPadding),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -221,6 +227,67 @@ fun TrackpadScreen(
                                 color = colors.textSoft,
                             )
                         }
+                    }
+                }
+            }
+        } else if (onExitFullscreen != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(36.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = colors.sunken,
+                    contentColor = colors.textSoft,
+                    border = BorderStroke(1.dp, colors.line),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(if (enabled && wsReady) colors.ok else colors.dangerText),
+                        )
+                        Text(
+                            text = connectionLabel.ifBlank {
+                                if (enabled && wsReady) "WebSocket 已连接" else "连接中…"
+                            },
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textSoft,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Surface(
+                    onClick = onExitFullscreen,
+                    shape = CircleShape,
+                    color = colors.raised,
+                    contentColor = colors.text,
+                    border = BorderStroke(1.dp, colors.line),
+                    modifier = Modifier
+                        .height(34.dp)
+                        .semantics { contentDescription = "退出全屏" },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        CollapseGlyph(Modifier.size(13.dp), colors.textSoft)
+                        Text(
+                            text = "退出全屏",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.text,
+                        )
                     }
                 }
             }
@@ -276,12 +343,8 @@ fun TrackpadScreen(
                 .weight(1f)
                 .heightIn(min = if (embedded) 120.dp else 240.dp)
                 .clip(padShape)
-                .background(if (embedded) colors.pad else MaterialTheme.colorScheme.surface)
-                .border(
-                    1.dp,
-                    if (embedded) colors.padLine else MaterialTheme.colorScheme.outlineVariant,
-                    padShape,
-                )
+                .background(colors.pad)
+                .border(1.dp, colors.padLine, padShape)
                 .then(
                     if (enabled) {
                         Modifier.pointerInput(sender, taps) {
@@ -298,34 +361,45 @@ fun TrackpadScreen(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            val dotColor = if (embedded) {
-                colors.padDot
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.20f)
-            }
-            Canvas(Modifier.matchParentSize()) {
-                val step = if (embedded) 18.dp.toPx() else 20.dp.toPx()
-                val radius = if (embedded) 1.dp.toPx() else 1.1.dp.toPx()
-                var y = step / 2f
-                while (y < size.height) {
-                    var x = step / 2f
-                    while (x < size.width) {
-                        drawCircle(color = dotColor, radius = radius, center = Offset(x, y))
-                        x += step
-                    }
-                    y += step
-                }
-            }
+            val dotColor = colors.padDot
+            Spacer(
+                Modifier
+                    .matchParentSize()
+                    .drawWithCache {
+                        val step = if (embedded) 18.dp.toPx() else 20.dp.toPx()
+                        val strokeWidth = (if (embedded) 1.dp.toPx() else 1.1.dp.toPx()) * 2f
+                        val points = ArrayList<Offset>()
+                        var y = step / 2f
+                        while (y < size.height) {
+                            var x = step / 2f
+                            while (x < size.width) {
+                                points.add(Offset(x, y))
+                                x += step
+                            }
+                            y += step
+                        }
+                        onDrawBehind {
+                            drawPoints(
+                                points = points,
+                                pointMode = PointMode.Points,
+                                color = dotColor,
+                                strokeWidth = strokeWidth,
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                    },
+            )
             Column(
-                modifier = Modifier.padding(if (embedded) 12.dp else 20.dp),
-                horizontalAlignment = if (embedded) Alignment.Start else Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(if (embedded) 3.dp else 6.dp),
+                modifier = Modifier
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(if (embedded) 6.dp else 8.dp),
             ) {
                 if (enabled) {
                     Icon(
                         painter = painterResource(R.drawable.ic_touch_app),
                         contentDescription = null,
-                        tint = if (embedded) colors.text3 else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = colors.text3,
                         modifier = Modifier.size(30.dp),
                     )
                 } else {
@@ -455,27 +529,6 @@ private fun rememberTrackpadSettingsState(inspection: Boolean): AppSettingsState
 
 /** 灵敏度显示：保留一位小数（设置 Slider 为 0.1 步进）。 */
 private fun formatSensitivity(value: Float): String = String.format(Locale.US, "%.1f", value)
-
-/** 把 WebSocket 连接状态转成给用户看的一行说明。 */
-private fun socketStatusText(state: InputSocketState, httpPort: Int, enabled: Boolean): String {
-    if (!enabled) return "未连接 Mac · WebSocket 不可用"
-    return when (state) {
-        InputSocketState.Idle -> "WebSocket 尚未连接（端口 ${InputSocketProtocol.socketPort(httpPort)}）"
-        InputSocketState.Connecting -> "WebSocket 连接中…（端口 ${InputSocketProtocol.socketPort(httpPort)}）"
-        is InputSocketState.Connected ->
-            "WebSocket 已连接（端口 ${state.socketPort}）· 低延迟通道，拖拽/缩放/惯性/三、四指可用"
-        is InputSocketState.Disconnected -> {
-            val reason = state.reason?.let { "：$it" }.orEmpty()
-            val retry = if (state.retryInMs > 0L) {
-                "，约 ${((state.retryInMs + 999L) / 1000L).coerceAtLeast(1L)} 秒后自动重连"
-            } else {
-                ""
-            }
-            "WebSocket 未连接$reason$retry · HTTP 回退中，拖拽/缩放/惯性/打开 App 暂不可用"
-        }
-        InputSocketState.Closed -> "WebSocket 已关闭 · HTTP 回退中，拖拽/缩放/惯性/打开 App 暂不可用"
-    }
-}
 
 @Preview(name = "Trackpad", widthDp = 390, heightDp = 760, showBackground = true)
 @Composable

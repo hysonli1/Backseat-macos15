@@ -1,8 +1,16 @@
 package dev.backseat.android.feature.home
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,16 +22,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
+import dev.backseat.android.audio.FeedbackCue
+import dev.backseat.android.audio.rememberBackseatFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -58,12 +73,17 @@ internal fun HomeTalkBar(
     onStartTalk: () -> Unit,
     onStopTalk: () -> Unit,
     onCancelTalk: () -> Unit,
+    onUndoRound: () -> Unit,
     onClearInput: () -> Unit,
     onSendInput: () -> Unit,
     modifier: Modifier = Modifier,
+    horizontalPadding: androidx.compose.ui.unit.Dp = 16.dp,
+    bottomPadding: androidx.compose.ui.unit.Dp = 12.dp,
+    topPadding: androidx.compose.ui.unit.Dp = 4.dp,
 ) {
     val colors = MaterialTheme.backseatColors
-    val haptic = LocalHapticFeedback.current
+    val feedback = rememberBackseatFeedback()
+    var showClearConfirm by remember { mutableStateOf(false) }
     val recording = state.recording
     val holding = gesture.pressed
     val cancelArmed = gesture.cancelArmed
@@ -105,13 +125,13 @@ internal fun HomeTalkBar(
             .talkGesture(
                 state = gesture,
                 onStart = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    feedback.perform(FeedbackCue.VOICE_START)
                     onStartTalk()
                 },
                 onEnd = { cancelled -> if (cancelled) onCancelTalk() else onStopTalk() },
                 onCancelArmedChanged = { armed ->
-                    haptic.performHapticFeedback(
-                        if (armed) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove,
+                    feedback.perform(
+                        if (armed) FeedbackCue.UNDO_CANCEL else FeedbackCue.LIGHT_TICK,
                     )
                 },
             )
@@ -142,26 +162,35 @@ internal fun HomeTalkBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(top = 4.dp, bottom = 28.dp),
+            .padding(horizontal = horizontalPadding)
+            .padding(top = topPadding, bottom = bottomPadding),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (showDraftButtons) {
+            AnimatedVisibility(
+                visible = showDraftButtons,
+                enter = fadeIn(tween(140)) + expandHorizontally(tween(160)),
+                exit = fadeOut(tween(120)) + shrinkHorizontally(tween(140)),
+            ) {
                 DraftRoundButton(
-                    description = "清空输入框",
-                    background = colors.dangerBg,
-                    content = colors.dangerText,
+                    description = "撤回本段（长按清空全部）",
+                    background = colors.accent.copy(alpha = 0.13f),
+                    borderColor = colors.accent.copy(alpha = 0.34f),
+                    content = colors.accent,
                     enabled = state.connected,
                     onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onClearInput()
+                        feedback.perform(FeedbackCue.UNDO_CANCEL)
+                        onUndoRound()
+                    },
+                    onLongClick = {
+                        feedback.perform(FeedbackCue.UNDO_CANCEL)
+                        showClearConfirm = true
                     },
                 ) {
-                    XGlyph(color = colors.dangerText, modifier = Modifier.size(22.dp))
+                    UndoGlyph(color = colors.accent, modifier = Modifier.size(21.dp))
                 }
             }
             Box(
@@ -196,14 +225,18 @@ internal fun HomeTalkBar(
                     )
                 }
             }
-            if (showDraftButtons) {
+            AnimatedVisibility(
+                visible = showDraftButtons,
+                enter = fadeIn(tween(140)) + expandHorizontally(tween(160)),
+                exit = fadeOut(tween(120)) + shrinkHorizontally(tween(140)),
+            ) {
                 DraftRoundButton(
                     description = "发送",
                     background = colors.ok,
                     content = Color.White,
                     enabled = state.connected,
                     onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        feedback.perform(FeedbackCue.CONFIRM)
                         onSendInput()
                     },
                 ) {
@@ -212,10 +245,36 @@ internal fun HomeTalkBar(
             }
         }
     }
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            containerColor = colors.card,
+            title = { Text("清空整个输入框？", fontWeight = FontWeight.Bold) },
+            text = { Text("会清掉 Mac 当前输入框里的全部文字。如果只想撤回刚才那一段，点取消后短按 ↶ 即可。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearConfirm = false
+                        feedback.perform(FeedbackCue.UNDO_CANCEL)
+                        onClearInput()
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.dangerText),
+                ) {
+                    Text("清空全部", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("取消")
+                }
+            },
+        )
+    }
 }
 
 
-/** 录音结束后出现在说话条左右的 iOS 圆形按钮：清空 / 发送。 */
+/** 录音结束后出现在说话条左右的 iOS 圆形按钮：撤回本段（长按清空） / 发送。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DraftRoundButton(
     description: String,
@@ -223,20 +282,44 @@ private fun DraftRoundButton(
     content: Color,
     enabled: Boolean,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    borderColor: Color = Color.Transparent,
     icon: @Composable () -> Unit,
 ) {
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        shape = CircleShape,
-        color = background,
-        contentColor = content,
+    val alpha = if (enabled) 1f else 0.42f
+    Box(
         modifier = Modifier
             .size(52.dp)
+            .clip(CircleShape)
+            .background(background.copy(alpha = background.alpha * alpha))
+            .then(
+                if (borderColor != Color.Transparent) {
+                    Modifier.border(1.dp, borderColor.copy(alpha = borderColor.alpha * alpha), CircleShape)
+                } else {
+                    Modifier
+                },
+            )
+            .then(
+                if (onLongClick != null) {
+                    Modifier.combinedClickable(
+                        enabled = enabled,
+                        role = Role.Button,
+                        onClickLabel = "撤回本段",
+                        onLongClickLabel = "清空全部",
+                        onClick = onClick,
+                        onLongClick = onLongClick,
+                    )
+                } else {
+                    Modifier.clickable(
+                        enabled = enabled,
+                        role = Role.Button,
+                        onClick = onClick,
+                    )
+                },
+            )
             .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            icon()
-        }
+        icon()
     }
 }

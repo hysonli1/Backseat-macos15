@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.backseat.android.data.AppSettings
 import dev.backseat.android.data.BackseatApi
+import dev.backseat.android.ui.theme.backseatColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -286,14 +287,16 @@ fun MacInputSyncPanelContent(
     val canOperate = enabled && !busy
     val dirty = state.fetched && state.readable && state.draft != state.macText
 
+    val colors = MaterialTheme.backseatColors
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-            contentColor = MaterialTheme.colorScheme.onSurface,
+            containerColor = colors.card,
+            contentColor = colors.text,
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, colors.line.copy(alpha = 0.65f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(
             modifier = Modifier
@@ -334,7 +337,7 @@ fun MacInputSyncPanelContent(
                 placeholder = { Text("输入要写入 Mac 的文字") },
                 minLines = 3,
                 maxLines = 6,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(13.dp),
                 supportingText = {
                     Text(
                         text = "${state.draft.length} 字" + if (dirty) " · 未写入" else "",
@@ -366,9 +369,14 @@ fun MacInputSyncPanelContent(
                 Button(
                     onClick = onSend,
                     enabled = canOperate && state.draft.isNotBlank(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.accentFill,
+                        contentColor = Color.White,
+                    ),
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp),
+                        .height(46.dp),
                     contentPadding = PaddingValues(horizontal = 8.dp),
                 ) {
                     Text("发送")
@@ -376,9 +384,12 @@ fun MacInputSyncPanelContent(
                 OutlinedButton(
                     onClick = onWrite,
                     enabled = canOperate && state.draft.isNotBlank(),
+                    shape = RoundedCornerShape(12.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.raisedLine),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.text),
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp),
+                        .height(46.dp),
                     contentPadding = PaddingValues(horizontal = 8.dp),
                 ) {
                     Text("仅写入")
@@ -389,23 +400,32 @@ fun MacInputSyncPanelContent(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedButton(
+                Button(
                     onClick = onClear,
                     enabled = canOperate,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp),
+                        .height(46.dp),
                     contentPadding = PaddingValues(horizontal = 8.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.dangerBg,
+                        contentColor = colors.dangerText,
+                        disabledContainerColor = colors.dangerBg.copy(alpha = 0.45f),
+                        disabledContentColor = colors.dangerText.copy(alpha = 0.45f),
+                    ),
                 ) {
                     Text("清空")
                 }
                 OutlinedButton(
                     onClick = onRefresh,
                     enabled = canOperate,
+                    shape = RoundedCornerShape(12.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.line),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textSoft),
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp),
+                        .height(46.dp),
                     contentPadding = PaddingValues(horizontal = 8.dp),
                 ) {
                     Text("刷新")

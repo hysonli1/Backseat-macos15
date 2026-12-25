@@ -49,6 +49,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.backseat.android.data.AppSettings
 import dev.backseat.android.data.BackseatApi
+import dev.backseat.android.ui.theme.backseatColors
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -385,7 +386,15 @@ fun InboxPanel(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Button(onClick = { addDraft() }, enabled = draft.isNotBlank()) {
+                Button(
+                    onClick = { addDraft() },
+                    enabled = draft.isNotBlank(),
+                    shape = RoundedCornerShape(11.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.backseatColors.accentFill,
+                        contentColor = androidx.compose.ui.graphics.Color.White,
+                    ),
+                ) {
                     Text("添加到收件箱")
                 }
                 Spacer(Modifier.weight(1f))
@@ -625,11 +634,16 @@ private fun InboxItemCard(
     onSend: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val colors = MaterialTheme.backseatColors
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = colors.card,
+            contentColor = colors.text,
+        ),
+        border = androidx.compose.foundation.BorderStroke(1.dp, colors.line.copy(alpha = 0.65f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(
             modifier = Modifier

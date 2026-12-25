@@ -178,3 +178,88 @@ internal fun BackChevronGlyph(modifier: Modifier = Modifier, color: Color) {
         )
     }
 }
+
+/** 双向水平互换箭头（平板横屏双栏交接顶点 ⇄ 按钮）。 */
+@Composable
+internal fun SwapArrowsGlyph(modifier: Modifier = Modifier, color: Color) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = (w * 0.11f).coerceAtLeast(1.4.dp.toPx())
+        // 左箭头（上行向左）
+        drawLine(color, Offset(w * 0.18f, h * 0.34f), Offset(w * 0.82f, h * 0.34f), stroke, cap = StrokeCap.Round)
+        drawLine(color, Offset(w * 0.18f, h * 0.34f), Offset(w * 0.34f, h * 0.18f), stroke, cap = StrokeCap.Round)
+        drawLine(color, Offset(w * 0.18f, h * 0.34f), Offset(w * 0.34f, h * 0.50f), stroke, cap = StrokeCap.Round)
+        // 右箭头（下行向右）
+        drawLine(color, Offset(w * 0.18f, h * 0.66f), Offset(w * 0.82f, h * 0.66f), stroke, cap = StrokeCap.Round)
+        drawLine(color, Offset(w * 0.82f, h * 0.66f), Offset(w * 0.66f, h * 0.50f), stroke, cap = StrokeCap.Round)
+        drawLine(color, Offset(w * 0.82f, h * 0.66f), Offset(w * 0.66f, h * 0.82f), stroke, cap = StrokeCap.Round)
+    }
+}
+
+/** 收起全屏图标（四个向内折角，全屏触控板右上角「退出全屏」）。 */
+@Composable
+internal fun CollapseGlyph(modifier: Modifier = Modifier, color: Color) {
+    Canvas(modifier) {
+        val s = size.minDimension
+        val stroke = (s * 0.11f).coerceAtLeast(1.2.dp.toPx())
+        val inner = s * 0.38f
+        val edge = s * 0.14f
+        val cap = StrokeCap.Round
+        // 左上
+        drawLine(color, Offset(edge, inner), Offset(inner, inner), stroke, cap = cap)
+        drawLine(color, Offset(inner, edge), Offset(inner, inner), stroke, cap = cap)
+        // 右上
+        drawLine(color, Offset(s - edge, inner), Offset(s - inner, inner), stroke, cap = cap)
+        drawLine(color, Offset(s - inner, edge), Offset(s - inner, inner), stroke, cap = cap)
+        // 左下
+        drawLine(color, Offset(edge, s - inner), Offset(inner, s - inner), stroke, cap = cap)
+        drawLine(color, Offset(inner, s - edge), Offset(inner, s - inner), stroke, cap = cap)
+        // 右下
+        drawLine(color, Offset(s - edge, s - inner), Offset(s - inner, s - inner), stroke, cap = cap)
+        drawLine(color, Offset(s - inner, s - edge), Offset(s - inner, s - inner), stroke, cap = cap)
+    }
+}
+
+/** 撤回本段弯曲箭头（↶，底栏左侧「撤回本段」按钮）。 */
+@Composable
+internal fun UndoGlyph(modifier: Modifier = Modifier, color: Color) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = (w * 0.11f).coerceAtLeast(1.4.dp.toPx())
+        val style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val arc = Path().apply {
+            moveTo(w * 0.22f, h * 0.36f)
+            lineTo(w * 0.62f, h * 0.36f)
+            cubicTo(w * 0.86f, h * 0.36f, w * 0.86f, h * 0.78f, w * 0.60f, h * 0.78f)
+            lineTo(w * 0.44f, h * 0.78f)
+        }
+        drawPath(arc, color, style = style)
+        val head = Path().apply {
+            moveTo(w * 0.38f, h * 0.18f)
+            lineTo(w * 0.18f, h * 0.36f)
+            lineTo(w * 0.38f, h * 0.54f)
+        }
+        drawPath(head, color, style = style)
+    }
+}
+
+/** 水平方向小箭头（中缝录音键位置微柄指示目标栏方向）。 */
+@Composable
+internal fun SmallArrowGlyph(pointingLeft: Boolean, modifier: Modifier = Modifier, color: Color) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = (h * 0.13f).coerceAtLeast(1.2.dp.toPx())
+        val cy = h / 2f
+        drawLine(color, Offset(w * 0.16f, cy), Offset(w * 0.84f, cy), stroke, cap = StrokeCap.Round)
+        if (pointingLeft) {
+            drawLine(color, Offset(w * 0.16f, cy), Offset(w * 0.42f, h * 0.20f), stroke, cap = StrokeCap.Round)
+            drawLine(color, Offset(w * 0.16f, cy), Offset(w * 0.42f, h * 0.80f), stroke, cap = StrokeCap.Round)
+        } else {
+            drawLine(color, Offset(w * 0.84f, cy), Offset(w * 0.58f, h * 0.20f), stroke, cap = StrokeCap.Round)
+            drawLine(color, Offset(w * 0.84f, cy), Offset(w * 0.58f, h * 0.80f), stroke, cap = StrokeCap.Round)
+        }
+    }
+}

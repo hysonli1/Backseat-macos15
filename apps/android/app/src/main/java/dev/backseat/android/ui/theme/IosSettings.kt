@@ -138,18 +138,19 @@ fun IosSettingsRow(
             color = effectiveTitleColor,
             fontSize = 17.sp,
             fontWeight = FontWeight.Normal,
-            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            modifier = if (value.isNullOrEmpty()) Modifier.weight(1f) else Modifier,
         )
         if (!value.isNullOrEmpty()) {
             Spacer(Modifier.width(12.dp))
             Text(
                 text = value,
                 color = effectiveValueColor,
-                fontSize = 17.sp,
+                fontSize = 16.sp,
                 textAlign = TextAlign.End,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1.35f),
+                modifier = Modifier.weight(1f),
             )
         }
         trailing?.invoke()

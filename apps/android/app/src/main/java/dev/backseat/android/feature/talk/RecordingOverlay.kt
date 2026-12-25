@@ -57,19 +57,22 @@ import kotlinx.coroutines.delay
 internal fun RecordingOverlay(
     gesture: TalkGestureState,
     modifier: Modifier = Modifier,
+    scoped: Boolean = false,
 ) {
     AnimatedVisibility(
         visible = gesture.pressed,
         enter = fadeIn(tween(80)),
         exit = fadeOut(tween(160)),
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .then(if (scoped) Modifier.clip(RoundedCornerShape(20.dp)) else Modifier),
     ) {
-        RecordingOverlayContent(gesture)
+        RecordingOverlayContent(gesture, scoped = scoped)
     }
 }
 
 @Composable
-private fun RecordingOverlayContent(gesture: TalkGestureState) {
+private fun RecordingOverlayContent(gesture: TalkGestureState, scoped: Boolean) {
     val colors = MaterialTheme.backseatColors
     val cancelling = gesture.cancelArmed
     val elapsed by produceState(initialValue = 0) {
@@ -206,7 +209,7 @@ private fun RecordingOverlayContent(gesture: TalkGestureState) {
                             topEnd = if (compact) 40.dp else 70.dp,
                         ),
                     )
-                    .navigationBarsPadding()
+                    .then(if (scoped) Modifier else Modifier.navigationBarsPadding())
                     .padding(top = bottomTopPadding, bottom = bottomBottomPadding),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {

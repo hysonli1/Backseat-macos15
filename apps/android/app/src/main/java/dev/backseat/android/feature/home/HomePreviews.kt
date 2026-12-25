@@ -150,6 +150,7 @@ private fun HomePreviewFrame(state: AppUiState, phrases: List<Phrase>, isDark: B
                     onStartTalk = {},
                     onStopTalk = {},
                     onCancelTalk = {},
+                    onUndoRound = {},
                     onClearInput = {},
                     onSendInput = {},
                 )

@@ -365,8 +365,8 @@ internal fun KeyCapButton(
         .heightIn(min = minHeight)
         .semantics {
             contentDescription = kind.accessibilityLabel
-            if (kind == KeyKind.BACKSPACE) {
-                onClick(label = "删除一个字符") {
+            if (kind == KeyKind.BACKSPACE || kind == KeyKind.DELETE) {
+                onClick(label = if (kind == KeyKind.DELETE) "向后删除一个字符" else "删除一个字符") {
                     if (enabled) {
                         onClick()
                         true
@@ -376,7 +376,7 @@ internal fun KeyCapButton(
                 }
             }
         }
-    if (kind == KeyKind.BACKSPACE) {
+    if (kind == KeyKind.BACKSPACE || kind == KeyKind.DELETE) {
         Surface(
             shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.surface,

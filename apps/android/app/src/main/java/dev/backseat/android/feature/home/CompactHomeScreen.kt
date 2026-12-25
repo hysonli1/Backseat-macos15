@@ -2,6 +2,7 @@ package dev.backseat.android.feature.home
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,6 +34,7 @@ import dev.backseat.android.feature.keys.rememberPhraseStore
 import dev.backseat.android.feature.talk.RecordingOverlay
 import dev.backseat.android.feature.talk.rememberTalkGestureState
 import dev.backseat.android.feature.trackpad.TrackpadScreen
+import dev.backseat.android.ui.responsive.BackseatBreakpoints
 
 /**
  * compact（`< 720dp`）且非极致语音模式时主界面的页面集合。
@@ -95,6 +97,7 @@ fun CompactHomeScreen(
         onStartTalk = vm::startTalk,
         onStopTalk = vm::stopTalk,
         onCancelTalk = vm::cancelTalk,
+        onUndoRound = vm::undoLastVoiceRound,
         onClearInput = vm::clearMacInput,
         onSendInput = vm::sendMacInput,
         onSendKey = vm::sendKey,
@@ -121,6 +124,7 @@ internal fun CompactHomeContent(
     onStartTalk: () -> Unit,
     onStopTalk: () -> Unit,
     onCancelTalk: () -> Unit,
+    onUndoRound: () -> Unit,
     onClearInput: () -> Unit,
     onSendInput: () -> Unit,
     onSendKey: (String) -> Unit,
@@ -155,65 +159,77 @@ internal fun CompactHomeContent(
                 .navigationBarsPadding(),
         ) {
             // 自适应剩余高度：header → 状态 → 触控板（weight 撑满）→ 短语 → 常用键。
-            Column(
+            BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
+                    .fillMaxWidth(),
             ) {
-                Spacer(Modifier.height(8.dp))
-                HomeHeader(
-                    state = state,
-                    inboxCount = inboxItems.size,
-                    onSetRemote = onSetRemote,
-                    onOpenVoiceMode = onOpenVoiceMode,
-                    onOpenApprovals = { onNavigate(CompactHomePage.APPROVALS) },
-                    onOpenInbox = { onNavigate(CompactHomePage.INBOX) },
-                    onOpenMacInput = { onNavigate(CompactHomePage.MAC_INPUT) },
-                    onOpenSettings = { onNavigate(CompactHomePage.SETTINGS) },
-                )
-                Spacer(Modifier.height(10.dp))
-                HomeStatusCard(state = state, currentTarget = currentTarget)
-                if (inboxItems.isNotEmpty()) {
+                val shortWindow = BackseatBreakpoints.isShortWindow(maxHeight)
+                val bodyModifier = Modifier
+                    .fillMaxSize()
+                    .then(if (shortWindow) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                    .padding(horizontal = 16.dp)
+                Column(modifier = bodyModifier) {
                     Spacer(Modifier.height(8.dp))
-                    InboxBanner(
-                        count = inboxItems.size,
-                        connected = state.connected,
-                        onClick = { onNavigate(CompactHomePage.INBOX) },
+                    HomeHeader(
+                        state = state,
+                        inboxCount = inboxItems.size,
+                        onSetRemote = onSetRemote,
+                        onOpenVoiceMode = onOpenVoiceMode,
+                        onOpenApprovals = { onNavigate(CompactHomePage.APPROVALS) },
+                        onOpenInbox = { onNavigate(CompactHomePage.INBOX) },
+                        onOpenMacInput = { onNavigate(CompactHomePage.MAC_INPUT) },
+                        onOpenSettings = { onNavigate(CompactHomePage.SETTINGS) },
                     )
-                }
-                Spacer(Modifier.height(10.dp))
-
-                // 内嵌可交互触控板：与全屏页共用同一套 WebSocket / 手势 / 设置；只换成紧凑卡片外观。
-                TrackpadScreen(
-                    api = api,
-                    host = state.host,
-                    port = port,
-                    token = state.token,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    embedded = true,
-                    onExpand = { onNavigate(CompactHomePage.TRACKPAD) },
-                )
-
-                if (phrases.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
-                    HomePhraseCard(
-                        phrases = phrases,
-                        enabled = state.connected,
-                        onPhrase = onSendPhrase,
-                        onManage = { showPhraseEditor = true },
-                    )
-                }
+                    HomeStatusCard(state = state, currentTarget = currentTarget)
+                    if (inboxItems.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        InboxBanner(
+                            count = inboxItems.size,
+                            connected = state.connected,
+                            onClick = { onNavigate(CompactHomePage.INBOX) },
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
 
-                Spacer(Modifier.height(10.dp))
-                HomeKeysSection(
-                    enabled = state.connected,
-                    onKey = onSendKey,
-                    onText = onSendText,
-                )
-                Spacer(Modifier.height(8.dp))
+                    // 内嵌可交互触控板：矮小窗固定 180dp 并让中间区域滚动；正常高度撑满剩余空间。
+                    TrackpadScreen(
+                        api = api,
+                        host = state.host,
+                        port = port,
+                        token = state.token,
+                        modifier = if (shortWindow) {
+                            Modifier
+                                .fillMaxWidth()
+                                .height(180.dp)
+                        } else {
+                            Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        },
+                        embedded = true,
+                        onExpand = { onNavigate(CompactHomePage.TRACKPAD) },
+                    )
+
+                    if (phrases.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        HomePhraseCard(
+                            phrases = phrases,
+                            enabled = state.connected,
+                            onPhrase = onSendPhrase,
+                            onManage = { showPhraseEditor = true },
+                        )
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    HomeKeysSection(
+                        enabled = state.connected,
+                        onKey = onSendKey,
+                        onText = onSendText,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
             }
 
             // 固定的底部紧凑说话条；上方内容自适应剩余高度。
@@ -225,6 +241,7 @@ internal fun CompactHomeContent(
                 onStartTalk = onStartTalk,
                 onStopTalk = onStopTalk,
                 onCancelTalk = onCancelTalk,
+                onUndoRound = onUndoRound,
                 onClearInput = onClearInput,
                 onSendInput = onSendInput,
             )

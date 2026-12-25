@@ -29,10 +29,27 @@ enum class BackseatLayoutMode {
     EXPANDED,
 }
 
-/** 宽度断点（dp）；[modeFor] 是纯函数，方便在预览或测试里直接验证边界值。 */
+/**
+ * 基于真实宽高与横竖屏的窗口形态分档（平板适配升级版）：
+ *
+ * - [COMPACT]：手机竖屏 / 5:5 分屏 / 竖向小窗 / 横向矮小窗 —— 单列 `CompactHomeScreen` + 全屏子页；
+ * - [TABLET_PORTRAIT]：宽 ≥ 600dp、高 ≥ 560dp（非横屏双栏）—— 平板竖屏单页工作台 + 抽屉浮窗；
+ * - [TABLET_LANDSCAPE]：宽 ≥ 840dp、高 ≥ 520dp 且宽 > 高 —— 平板横屏双栏工作台 + 交接顶点 ⇄ + 右侧抽屉浮窗。
+ */
+enum class BackseatWindowClass {
+    COMPACT,
+    TABLET_PORTRAIT,
+    TABLET_LANDSCAPE,
+}
+
+/** 宽度与窗口形态断点（dp）；全部为纯函数，方便在单测里直接验证边界值。 */
 object BackseatBreakpoints {
     const val MEDIUM_MIN_WIDTH_DP: Int = 720
     const val EXPANDED_MIN_WIDTH_DP: Int = 1000
+    const val TABLET_MIN_WIDTH_DP: Int = 600
+    const val TABLET_LANDSCAPE_MIN_WIDTH_DP: Int = 840
+    const val TABLET_LANDSCAPE_MIN_HEIGHT_DP: Int = 520
+    const val SHORT_WINDOW_MAX_HEIGHT_DP: Int = 560
 
     /** 宽度恰好为 720dp 进入 MEDIUM，恰好为 1000dp 进入 EXPANDED。 */
     fun modeFor(width: Dp): BackseatLayoutMode = when {
@@ -40,6 +57,29 @@ object BackseatBreakpoints {
         width >= MEDIUM_MIN_WIDTH_DP.dp -> BackseatLayoutMode.MEDIUM
         else -> BackseatLayoutMode.COMPACT
     }
+
+    /** 结合宽、高与横竖屏判断当前窗口形态。 */
+    fun windowClassFor(width: Dp, height: Dp): BackseatWindowClass = when {
+        width >= TABLET_LANDSCAPE_MIN_WIDTH_DP.dp &&
+            height >= TABLET_LANDSCAPE_MIN_HEIGHT_DP.dp &&
+            width > height -> BackseatWindowClass.TABLET_LANDSCAPE
+        width >= TABLET_MIN_WIDTH_DP.dp &&
+            height >= SHORT_WINDOW_MAX_HEIGHT_DP.dp -> BackseatWindowClass.TABLET_PORTRAIT
+        else -> BackseatWindowClass.COMPACT
+    }
+
+    /** 是否为矮窗口（如横向悬浮小窗）：需要让中间内容区可滚动、说话条仍吸底。 */
+    fun isShortWindow(height: Dp): Boolean = height < SHORT_WINDOW_MAX_HEIGHT_DP.dp
+
+    /** 极致语音模式是否启用左右双栏：仅横屏大屏启用，避免平板竖屏误入双栏。 */
+    fun isVoiceModeDualPane(width: Dp, height: Dp): Boolean =
+        width >= TABLET_LANDSCAPE_MIN_WIDTH_DP.dp &&
+            height >= TABLET_LANDSCAPE_MIN_HEIGHT_DP.dp &&
+            width > height
+
+    /** 是否锁定竖屏：仅手机（硬件短边 < 600dp）锁竖屏，平板与展开态折叠屏保持自由旋转。 */
+    fun shouldLockPhonePortrait(smallestScreenWidthDp: Int): Boolean =
+        smallestScreenWidthDp in 1 until TABLET_MIN_WIDTH_DP
 }
 
 /** EXPANDED 时左栏（固定语音）和右栏（次级 tab 内容）的宽度比例：约 44% / 56%。 */

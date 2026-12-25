@@ -1,7 +1,49 @@
 package dev.backseat.android.feature.voicemode
 
+import android.os.SystemClock
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.IntOffset
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.backseat.android.data.ApiException
+import dev.backseat.android.data.InputSocketClient
+import dev.backseat.android.data.InputSocketProtocol
+import dev.backseat.android.data.InputSocketState
+import dev.backseat.android.data.VoiceModePaneOrder
+import dev.backseat.android.data.rememberAppSettings
 import dev.backseat.android.feature.home.HomeKeysSection
+import dev.backseat.android.feature.home.SwapArrowsGlyph
+import dev.backseat.android.feature.home.UndoGlyph
+import dev.backseat.android.feature.keys.KeyKind
+import dev.backseat.android.feature.tablet.TabletKeysCard
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import dev.backseat.android.data.BackseatApi
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material3.TextButton
@@ -41,8 +83,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
+import dev.backseat.android.audio.FeedbackCue
+import dev.backseat.android.audio.rememberBackseatFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -55,32 +97,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.backseat.android.feature.home.RemoteToggle
+import dev.backseat.android.feature.home.WalkGlyph
 import dev.backseat.android.feature.talk.TalkGestureState
 import dev.backseat.android.feature.talk.rememberTalkGestureState
 import dev.backseat.android.feature.talk.talkGesture
+import dev.backseat.android.ui.responsive.BackseatBreakpoints
 import dev.backseat.android.ui.theme.backseatColors
 import kotlinx.coroutines.delay
 
-/** 宽屏（平板 / 横屏）断点：左信息区 + 右大按钮两栏；窄屏仍是一列。 */
-private val VoiceModeWideBreakpoint = 600.dp
+/** 手机窄屏下大按钮高度比例与边界。 */
+private const val CompactButtonHeightFraction = 0.21f
+private val CompactButtonMaxHeight = 186.dp
+private val CompactButtonMinHeight = 148.dp
 
-/**
- * 窄屏下大按钮占可用高度的比例。
- *
- * 之前 0.52 会让按钮在手机上接近半屏，按住时过于压迫、也容易误触底部「清空 / 发送」；
- * 降到 0.36，并配合 [CompactButtonMaxHeight] 给输入框预览和取消区留出空间。
- */
-private const val CompactButtonHeightFraction = 0.24f
-
-/** 窄屏大按钮的最大高度：高屏手机上不再继续长成半屏。 */
-private val CompactButtonMaxHeight = 200.dp
-
-/** 窄屏大按钮的最小高度：矮屏手机仍保证按住区域。 */
-private val CompactButtonMinHeight = 160.dp
-
-/** 宽屏下按钮最大尺寸（再大就居中留白，避免平板上出现巨型按钮）。 */
-private val WideButtonMaxWidth = 420.dp
-private val WideButtonMaxHeight = 220.dp
+/** 平板竖屏下大按钮高度边界（更饱满）。 */
+private val TabletPortraitButtonMinHeight = 200.dp
+private val TabletPortraitButtonMaxHeight = 260.dp
 
 /**
  * Backseat「极致语音模式」全屏页面（Android 版 iOS `apps/Phone/VoiceMode.swift`）。
@@ -172,38 +205,291 @@ fun VoiceModeScreen(
     hasDraft: Boolean = false,
     onSendKey: (String) -> Unit = {},
     onSendText: (String) -> Unit = {},
+    onUndoRound: () -> Unit = {},
     onClearInput: () -> Unit = {},
     onSendInput: () -> Unit = {},
+    onObservedEmpty: () -> Unit = {},
+    onSetRemote: ((Boolean) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.backseatColors
+    val feedback = rememberBackseatFeedback()
+    val appSettings = rememberAppSettings()
+    val settingsState by appSettings.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val editorFocusRequester = remember { FocusRequester() }
 
-    // 电脑输入框预览：空闲时每 2 秒刷新；录音中缩短到 500ms，按住说话时也能实时看到上屏文字。
-    // null = 当前 App 读不出输入框（终端等）；空串 = 空的输入框。
+    // 自由编辑状态（策略 A：编辑立刻暂停刷新；停手 0.8s / 收起键盘 / 保存 / 开麦 / 发送前自动写回 Mac）。
     var macText by remember(host, port, token) { mutableStateOf<String?>("") }
     var macInputReadable by remember(host, port, token) { mutableStateOf(true) }
-    var inputRefreshTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(api, host, port, token, connected, recording, inputRefreshTick) {
+    var editorValue by remember(host, port, token) { mutableStateOf(TextFieldValue("")) }
+    var editorTextLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var isDirty by remember(host, port, token) { mutableStateOf(false) }
+    var saving by remember(host, port, token) { mutableStateOf(false) }
+    var editorFocused by remember(host, port, token) { mutableStateOf(false) }
+    var editorError by remember(host, port, token) { mutableStateOf<String?>(null) }
+    var syncNote by remember(host, port, token) { mutableStateOf<String?>(null) }
+    var cursorSyncTick by remember { mutableIntStateOf(0) }
+    var editVersion by remember { mutableIntStateOf(0) }
+    val refreshTrigger = remember { Channel<Unit>(Channel.CONFLATED) }
+    var wsPushActive by remember(host, port, token) { mutableStateOf(false) }
+    var suppressRemoteUntilMs by remember { mutableLongStateOf(0L) }
+    var optimisticCursorUntilMs by remember { mutableLongStateOf(0L) }
+    var localEmptyLineGuard by remember(host, port, token) { mutableStateOf<Pair<String, Int>?>(null) }
+    var fastPollUntilMs by remember { mutableLongStateOf(0L) }
+    var lastInteractionAtMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    var wasRecording by remember { mutableStateOf(false) }
+
+    val latestHost by rememberUpdatedState(host)
+    val latestPort by rememberUpdatedState(port)
+    val latestToken by rememberUpdatedState(token)
+    val latestOnObservedEmpty by rememberUpdatedState(onObservedEmpty)
+    val latestIsDirty by rememberUpdatedState(isDirty)
+    val latestSaving by rememberUpdatedState(saving)
+    val latestRecording by rememberUpdatedState(recording)
+    val latestWsPushActive by rememberUpdatedState(wsPushActive)
+
+    fun updateEmptyLineGuard(value: TextFieldValue) {
+        val offset = value.selection.start.coerceIn(0, value.text.length)
+        localEmptyLineGuard = if (VoiceEditorOps.isOnEmptyLine(value.text, offset)) {
+            value.text to offset
+        } else {
+            null
+        }
+    }
+
+    fun applyRemoteInput(ok: Boolean, rawText: String, cursor: Int?, fromPush: Boolean) {
+        if (fromPush) {
+            wsPushActive = true
+        }
+        macInputReadable = ok
+        if (!ok) {
+            macText = null
+            return
+        }
+        val normalized = if (rawText.isBlank()) "" else rawText
+        val now = SystemClock.elapsedRealtime()
+        // 发送/清空后短暂防回弹：忽略还没来得及清空的旧非空快照，一旦确认空立刻放行。
+        if (now < suppressRemoteUntilMs && normalized.isNotEmpty()) {
+            return
+        }
+        if (normalized.isEmpty()) {
+            suppressRemoteUntilMs = 0L
+            latestOnObservedEmpty()
+        }
+        macText = normalized
+        if (!latestIsDirty && !latestSaving) {
+            val prevCursor = editorValue.selection.start
+            if (editorValue.text != normalized || (cursor != null && cursor > 0)) {
+                localEmptyLineGuard = null
+            }
+            val keepOptimistic = now < optimisticCursorUntilMs && editorValue.text == normalized
+            val suspiciousZeroOnEmptyLine = cursor == 0 &&
+                editorValue.text == normalized &&
+                prevCursor > 0 &&
+                VoiceEditorOps.isOnEmptyLine(normalized, prevCursor) &&
+                localEmptyLineGuard == (normalized to prevCursor)
+            val targetCursor = when {
+                keepOptimistic || suspiciousZeroOnEmptyLine -> prevCursor.coerceIn(0, normalized.length)
+                cursor != null -> cursor.coerceIn(0, normalized.length)
+                editorValue.text == normalized -> prevCursor.coerceIn(0, normalized.length)
+                else -> normalized.length
+            }
+            if (editorValue.text != normalized || editorValue.selection.start != targetCursor) {
+                editorValue = TextFieldValue(
+                    text = normalized,
+                    selection = TextRange(targetCursor),
+                )
+            }
+        }
+    }
+
+    // WebSocket 实时推送通道（端口 = HTTP + 1）：新版本 Mac ~30–100ms 主动推送；旧版 Mac 不回 frame 时自动降级高速轮询。
+    val inputSocketClient = remember(host, port, token) {
+        if (host.isNotBlank() && port > 0 && token.isNotBlank()) {
+            InputSocketClient(host, port, token) { raw ->
+                val push = InputSocketProtocol.parseInputPush(raw) ?: return@InputSocketClient
+                scope.launch {
+                    applyRemoteInput(ok = push.ok, rawText = push.text, cursor = push.cursor, fromPush = true)
+                }
+            }
+        } else {
+            null
+        }
+    }
+    DisposableEffect(inputSocketClient) {
+        inputSocketClient?.connect()
+        onDispose {
+            runCatching { inputSocketClient?.send(InputSocketProtocol.watchInput(false)) }
+            inputSocketClient?.close()
+        }
+    }
+    val socketState = inputSocketClient?.state?.collectAsStateWithLifecycle()?.value ?: InputSocketState.Idle
+    val latestSocketConnected by rememberUpdatedState(socketState.isConnected)
+    LaunchedEffect(socketState, inputSocketClient) {
+        if (socketState is InputSocketState.Connected && inputSocketClient != null) {
+            inputSocketClient.send(InputSocketProtocol.watchInput(true))
+        } else if (socketState !is InputSocketState.Connected) {
+            wsPushActive = false
+        }
+    }
+
+    fun sendFastKey(key: String, focus: Boolean = true) {
+        val sentWs = inputSocketClient?.send(InputSocketProtocol.key(key, focus = focus)) == true
+        if (!sentWs) {
+            onSendKey(key)
+        }
+    }
+
+    fun sendFastText(text: String) {
+        val sentWs = inputSocketClient?.send(InputSocketProtocol.text(text)) == true
+        if (!sentWs) {
+            onSendText(text)
+        }
+    }
+
+    fun scheduleConfirmRefresh(delayMs: Long) {
+        scope.launch {
+            delay(delayMs)
+            if (!isDirty && !saving) {
+                refreshTrigger.trySend(Unit)
+            }
+        }
+    }
+
+    suspend fun saveEditorToMac(submit: Boolean = false, sendKeyOverride: String? = null): Boolean {
+        val client = api ?: return false
+        if (!connected || latestToken.isBlank() || saving) return false
+        val textToWrite = editorValue.text
+        val cursorOffset = editorValue.selection.start.coerceIn(0, textToWrite.length)
+        val now = SystemClock.elapsedRealtime()
+        saving = true
+        editorError = null
+        return try {
+            client.setInput(
+                host = latestHost,
+                port = latestPort,
+                token = latestToken,
+                text = textToWrite,
+                submit = submit,
+                sendKey = sendKeyOverride ?: appSettings.state.value.sendShortcut.key,
+                cursor = if (submit) null else cursorOffset,
+            )
+            if (submit) {
+                editorValue = TextFieldValue("")
+                macText = ""
+                isDirty = false
+                syncNote = "已发送"
+                suppressRemoteUntilMs = now + 600L
+                fastPollUntilMs = now + 2_500L
+                latestOnObservedEmpty()
+                scheduleConfirmRefresh(650L)
+            } else {
+                macText = textToWrite
+                isDirty = false
+                syncNote = if (wsPushActive && socketState.isConnected) "✓ 实时同步" else "✓ 已同步"
+                fastPollUntilMs = now + 1_500L
+                if (!wsPushActive) {
+                    scheduleConfirmRefresh(250L)
+                }
+            }
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            editorError = "保存失败：${e.message?.takeIf { it.isNotBlank() } ?: "网络错误"}"
+            false
+        } finally {
+            saving = false
+        }
+    }
+
+    suspend fun refreshInputOnce() {
+        val client = api ?: return
+        if (!connected || latestToken.isBlank()) return
+        try {
+            val r = client.input(latestHost, latestPort, latestToken)
+            applyRemoteInput(ok = r.ok, rawText = r.text, cursor = r.cursor, fromPush = false)
+        } catch (_: Exception) {
+            // 请求失败不算「读不出来」，保留上一次读到的内容。
+        }
+    }
+
+    // 录音刚松手时拉长高速轮询窗，捕获微信输入法 0.3s–1.2s 的延迟上屏。
+    LaunchedEffect(recording) {
+        val now = SystemClock.elapsedRealtime()
+        if (recording) {
+            wasRecording = true
+            lastInteractionAtMs = now
+            fastPollUntilMs = now + 2_000L
+        } else if (wasRecording) {
+            wasRecording = false
+            lastInteractionAtMs = now
+            fastPollUntilMs = now + 3_500L
+            if (!latestWsPushActive) {
+                refreshTrigger.trySend(Unit)
+            }
+        }
+    }
+
+    // 自适应轮询：WS 实时推送生效时 4s 心跳兜底；旧版 Mac 或重连期 200ms / 400ms / 1000ms 动态切换。
+    LaunchedEffect(api, host, port, token, connected) {
         val client = api
         if (client == null || !connected || token.isBlank()) return@LaunchedEffect
         while (isActive) {
-            try {
-                val r = client.input(host, port, token)
-                macInputReadable = r.ok
-                macText = if (r.ok) r.text else null
-            } catch (_: Exception) {
-                // 请求失败不算「读不出来」，保留上一次读到的内容。
+            if (!latestIsDirty && !latestSaving) {
+                refreshInputOnce()
             }
-            delay(if (recording) 500L else 2_000L)
+            val now = SystemClock.elapsedRealtime()
+            val waitMs = when {
+                latestWsPushActive && latestSocketConnected -> 4_000L
+                latestRecording || now < fastPollUntilMs -> 200L
+                now - lastInteractionAtMs < 10_000L -> 400L
+                else -> 1_000L
+            }
+            withTimeoutOrNull(waitMs) { refreshTrigger.receive() }
         }
     }
-    // DSH NEXT 清空后 contenteditable 仍可能返回一个换行；把纯空白视为空输入框，
-    // 否则「清空 / 发送」会一直可用，预览也不会显示「空的」。
+
+    // 策略 A：停手 0.8s 自动保存（仅在内容确实改动过时触发）。
+    LaunchedEffect(isDirty, editVersion, connected) {
+        if (!isDirty || !connected) return@LaunchedEffect
+        delay(800L)
+        if (isDirty && !saving) {
+            saveEditorToMac(submit = false)
+        }
+    }
+
+    // 手动点选正文移动光标：180ms 防抖单独调 /api/input/cursor；旧版 Mac 404 时给出明确提示。
+    LaunchedEffect(cursorSyncTick, connected) {
+        if (cursorSyncTick == 0 || !connected || isDirty || saving || !macInputReadable) return@LaunchedEffect
+        val client = api ?: return@LaunchedEffect
+        delay(180L)
+        val offset = editorValue.selection.start.coerceIn(0, editorValue.text.length)
+        try {
+            client.setInputCursor(
+                host = latestHost,
+                port = latestPort,
+                token = latestToken,
+                offset = offset,
+                length = editorValue.text.length,
+            )
+            syncNote = "光标已同步 ($offset)"
+        } catch (e: ApiException) {
+            if (e.statusCode == 404) {
+                syncNote = "旧版 Mac 暂不支持点选定位光标"
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    // DSH NEXT 清空后 contenteditable 仍可能返回一个换行；把纯空白视为空输入框。
     val previewText = if (macInputReadable) {
         macText.orEmpty().let { if (it.isBlank()) "" else it }
     } else {
         null
     }
-    val hasText = hasDraft || !(previewText ?: "").isEmpty()
 
     // 整个页面共用一个手势状态：大按钮驱动它，上方取消区读取它。
     val gesture = rememberTalkGestureState()
@@ -213,96 +499,525 @@ fun VoiceModeScreen(
     // recording 由外部触发（例如 TalkBack 点击开始）：手指不在按钮上，点击按钮结束并发送。
     val externalRecording = recording && !gesture.pressed && !finishing
 
+    val handleEditorKey: (KeyKind) -> Boolean = intercept@{ kind ->
+        val now = SystemClock.elapsedRealtime()
+        lastInteractionAtMs = now
+        fastPollUntilMs = now + 2_000L
+
+        if (!isDirty) {
+            // 无本地未保存改动：直接把真实按键经 WS（<5ms）发往 Mac，并同步更新本地可见光标，避免 404 假移动。
+            when (kind) {
+                KeyKind.LEFT -> {
+                    kind.key?.let { sendFastKey(it, focus = true) }
+                    if (macInputReadable) {
+                        editorValue = VoiceEditorOps.moveLeft(editorValue)
+                        updateEmptyLineGuard(editorValue)
+                        optimisticCursorUntilMs = now + 220L
+                    }
+                    return@intercept true
+                }
+                KeyKind.RIGHT -> {
+                    kind.key?.let { sendFastKey(it, focus = true) }
+                    if (macInputReadable) {
+                        editorValue = VoiceEditorOps.moveRight(editorValue)
+                        updateEmptyLineGuard(editorValue)
+                        optimisticCursorUntilMs = now + 220L
+                    }
+                    return@intercept true
+                }
+                KeyKind.UP -> {
+                    kind.key?.let { sendFastKey(it, focus = true) }
+                    if (macInputReadable) {
+                        editorValue = VoiceEditorOps.moveVerticallyVisual(editorValue, editorTextLayout, down = false)
+                        updateEmptyLineGuard(editorValue)
+                        optimisticCursorUntilMs = now + 220L
+                    }
+                    return@intercept true
+                }
+                KeyKind.DOWN -> {
+                    kind.key?.let { sendFastKey(it, focus = true) }
+                    if (macInputReadable) {
+                        editorValue = VoiceEditorOps.moveVerticallyVisual(editorValue, editorTextLayout, down = true)
+                        updateEmptyLineGuard(editorValue)
+                        optimisticCursorUntilMs = now + 220L
+                    }
+                    return@intercept true
+                }
+                KeyKind.BACKSPACE -> {
+                    kind.key?.let { sendFastKey(it, focus = true) }
+                    if (macInputReadable) {
+                        editorValue = VoiceEditorOps.backspace(editorValue)
+                        updateEmptyLineGuard(editorValue)
+                        macText = editorValue.text
+                        optimisticCursorUntilMs = now + 250L
+                        suppressRemoteUntilMs = now + 180L
+                    }
+                    return@intercept true
+                }
+                KeyKind.DELETE -> {
+                    kind.key?.let { sendFastKey(it, focus = true) }
+                    if (macInputReadable) {
+                        editorValue = VoiceEditorOps.forwardDelete(editorValue)
+                        updateEmptyLineGuard(editorValue)
+                        macText = editorValue.text
+                        optimisticCursorUntilMs = now + 250L
+                        suppressRemoteUntilMs = now + 180L
+                    }
+                    return@intercept true
+                }
+                KeyKind.SHIFT_ENTER -> {
+                    kind.key?.let { sendFastKey(it, focus = true) }
+                    if (macInputReadable) {
+                        editorValue = VoiceEditorOps.insertText(editorValue, "\n")
+                        updateEmptyLineGuard(editorValue)
+                        macText = editorValue.text
+                        optimisticCursorUntilMs = now + 250L
+                        suppressRemoteUntilMs = now + 180L
+                    }
+                    return@intercept true
+                }
+                KeyKind.COMMA -> {
+                    sendFastText("，")
+                    if (macInputReadable) {
+                        editorValue = VoiceEditorOps.insertText(editorValue, "，")
+                        macText = editorValue.text
+                        optimisticCursorUntilMs = now + 250L
+                        suppressRemoteUntilMs = now + 180L
+                    }
+                    return@intercept true
+                }
+                KeyKind.PERIOD -> {
+                    sendFastText("。")
+                    if (macInputReadable) {
+                        editorValue = VoiceEditorOps.insertText(editorValue, "。")
+                        macText = editorValue.text
+                        optimisticCursorUntilMs = now + 250L
+                        suppressRemoteUntilMs = now + 180L
+                    }
+                    return@intercept true
+                }
+                KeyKind.SPACE -> {
+                    kind.key?.let { sendFastKey(it, focus = true) }
+                    if (macInputReadable) {
+                        editorValue = VoiceEditorOps.insertText(editorValue, " ")
+                        macText = editorValue.text
+                        optimisticCursorUntilMs = now + 250L
+                        suppressRemoteUntilMs = now + 180L
+                    }
+                    return@intercept true
+                }
+                KeyKind.ENTER, KeyKind.CMD_ENTER -> {
+                    kind.key?.let(onSendKey)
+                    editorValue = TextFieldValue("")
+                    localEmptyLineGuard = null
+                    macText = ""
+                    syncNote = "已发送"
+                    suppressRemoteUntilMs = now + 550L
+                    fastPollUntilMs = now + 2_500L
+                    latestOnObservedEmpty()
+                    scheduleConfirmRefresh(600L)
+                    return@intercept true
+                }
+                else -> {
+                    val key = kind.key
+                    if (key != null) {
+                        sendFastKey(key, focus = true)
+                    } else {
+                        kind.text?.let(::sendFastText)
+                    }
+                    return@intercept true
+                }
+            }
+        }
+
+        // 本地有未保存打字草稿（isDirty == true）：先在本地编辑/移光标，按提交/控制键时先 flush 再发键。
+        when (kind) {
+            KeyKind.LEFT -> {
+                editorValue = VoiceEditorOps.moveLeft(editorValue)
+                true
+            }
+            KeyKind.RIGHT -> {
+                editorValue = VoiceEditorOps.moveRight(editorValue)
+                true
+            }
+            KeyKind.UP -> {
+                editorValue = VoiceEditorOps.moveVerticallyVisual(editorValue, editorTextLayout, down = false)
+                true
+            }
+            KeyKind.DOWN -> {
+                editorValue = VoiceEditorOps.moveVerticallyVisual(editorValue, editorTextLayout, down = true)
+                true
+            }
+            KeyKind.BACKSPACE -> {
+                val next = VoiceEditorOps.backspace(editorValue)
+                if (next.text != editorValue.text) {
+                    editorValue = next
+                    editVersion++
+                    syncNote = null
+                } else {
+                    editorValue = next
+                }
+                true
+            }
+            KeyKind.DELETE -> {
+                val next = VoiceEditorOps.forwardDelete(editorValue)
+                if (next.text != editorValue.text) {
+                    editorValue = next
+                    editVersion++
+                    syncNote = null
+                } else {
+                    editorValue = next
+                }
+                true
+            }
+            KeyKind.SHIFT_ENTER -> {
+                editorValue = VoiceEditorOps.insertText(editorValue, "\n")
+                editVersion++
+                syncNote = null
+                true
+            }
+            KeyKind.COMMA -> {
+                editorValue = VoiceEditorOps.insertText(editorValue, "，")
+                editVersion++
+                syncNote = null
+                true
+            }
+            KeyKind.PERIOD -> {
+                editorValue = VoiceEditorOps.insertText(editorValue, "。")
+                editVersion++
+                syncNote = null
+                true
+            }
+            KeyKind.SPACE -> {
+                editorValue = VoiceEditorOps.insertText(editorValue, " ")
+                editVersion++
+                syncNote = null
+                true
+            }
+            KeyKind.ENTER, KeyKind.CMD_ENTER -> {
+                scope.launch {
+                    saveEditorToMac(submit = true, sendKeyOverride = kind.key)
+                }
+                true
+            }
+            else -> {
+                scope.launch {
+                    saveEditorToMac(submit = false)
+                    val key = kind.key
+                    if (key != null) {
+                        sendFastKey(key, focus = true)
+                    } else {
+                        kind.text?.let(::sendFastText)
+                    }
+                }
+                true
+            }
+        }
+    }
+
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    var wasImeVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(imeVisible) {
+        if (imeVisible) {
+            wasImeVisible = true
+        } else if (wasImeVisible) {
+            wasImeVisible = false
+            focusManager.clearFocus()
+            if (isDirty) {
+                saveEditorToMac(submit = false)
+            }
+        }
+    }
+    // 先按不受软键盘压缩的窗口总尺寸判断双栏/竖屏，避免弹出输入法导致双栏被卸载、焦点丢失瞬间收起键盘。
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.bg)
-            .then(if (applySafeInsets) Modifier.safeDrawingPadding() else Modifier),
+            .background(colors.bg),
         contentAlignment = Alignment.Center,
     ) {
-        val wide = maxWidth >= VoiceModeWideBreakpoint
+        val wide = BackseatBreakpoints.isVoiceModeDualPane(maxWidth, maxHeight)
+        val tabletPortrait = !wide && maxWidth >= BackseatBreakpoints.TABLET_MIN_WIDTH_DP.dp
+        val currentDisplayText = editorValue.text
+        // 输入框可读时以输入框真实文字为唯一真源，杜绝滞后的 hasDraft 让发送/撤回按钮常亮。
+        val hasText = if (macInputReadable) {
+            currentDisplayText.isNotBlank()
+        } else {
+            hasDraft || currentDisplayText.isNotBlank()
+        }
         val contentModifier = Modifier
-            .widthIn(max = 1040.dp)
+            .widthIn(max = 1280.dp)
             .fillMaxSize()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (applySafeInsets) {
+                        Modifier.systemBarsPadding().displayCutoutPadding()
+                    } else {
+                        Modifier
+                    },
+                )
+                .imePadding(),
+            contentAlignment = Alignment.Center,
+        ) {
+
+        val handleEditorValueChange: (TextFieldValue) -> Unit = { next ->
+            val now = SystemClock.elapsedRealtime()
+            lastInteractionAtMs = now
+            val textChanged = next.text != editorValue.text
+            val selChanged = next.selection != editorValue.selection
+            editorValue = next
+            if (textChanged) {
+                isDirty = true
+                editVersion++
+                syncNote = null
+                localEmptyLineGuard = null
+            } else if (selChanged && !isDirty) {
+                optimisticCursorUntilMs = now + 500L
+                updateEmptyLineGuard(next)
+                cursorSyncTick++
+            }
+        }
+        val handleEditorRefresh: () -> Unit = {
+            isDirty = false
+            localEmptyLineGuard = null
+            syncNote = null
+            editorError = null
+            suppressRemoteUntilMs = 0L
+            lastInteractionAtMs = SystemClock.elapsedRealtime()
+            scope.launch { refreshInputOnce() }
+        }
+        val handleEditorDismissKeyboard: () -> Unit = {
+            keyboardController?.hide()
+            focusManager.clearFocus()
+            if (isDirty) {
+                scope.launch { saveEditorToMac(submit = false) }
+            }
+        }
+        val handleStartTalkWithCursorSync: () -> Unit = {
+            if (isDirty) {
+                scope.launch { saveEditorToMac(submit = false) }
+            } else if (macInputReadable &&
+                editorValue.selection.start < editorValue.text.length
+            ) {
+                val client = api
+                if (client != null && connected && latestToken.isNotBlank()) {
+                    val offset = editorValue.selection.start
+                    val len = editorValue.text.length
+                    scope.launch {
+                        runCatching {
+                            client.setInputCursor(latestHost, latestPort, latestToken, offset, len)
+                        }
+                    }
+                }
+            }
+            onStartTalk()
+        }
+        val handleUndoRoundAction: () -> Unit = {
+            val now = SystemClock.elapsedRealtime()
+            lastInteractionAtMs = now
+            fastPollUntilMs = now + 2_000L
+            suppressRemoteUntilMs = now + 250L
+            onUndoRound()
+            isDirty = false
+            localEmptyLineGuard = null
+            syncNote = null
+            scheduleConfirmRefresh(350L)
+        }
+        val handleClearInputAction: () -> Unit = {
+            val now = SystemClock.elapsedRealtime()
+            lastInteractionAtMs = now
+            fastPollUntilMs = now + 2_000L
+            suppressRemoteUntilMs = now + 400L
+            onClearInput()
+            editorValue = TextFieldValue("")
+            localEmptyLineGuard = null
+            macText = ""
+            isDirty = false
+            syncNote = "已清空"
+            latestOnObservedEmpty()
+            scheduleConfirmRefresh(450L)
+        }
+        val handleSendInputAction: () -> Unit = {
+            val now = SystemClock.elapsedRealtime()
+            lastInteractionAtMs = now
+            fastPollUntilMs = now + 2_500L
+            if (isDirty) {
+                scope.launch { saveEditorToMac(submit = true) }
+            } else {
+                onSendInput()
+                editorValue = TextFieldValue("")
+                localEmptyLineGuard = null
+                macText = ""
+                isDirty = false
+                syncNote = "已发送"
+                suppressRemoteUntilMs = now + 550L
+                latestOnObservedEmpty()
+                scheduleConfirmRefresh(600L)
+            }
+        }
+        val editorBusyBadge: String? = when {
+            finishing -> "收尾中…"
+            externalRecording -> "录音中…"
+            else -> null
+        }
+
 
         if (wide) {
+            val inputOnLeft = settingsState.voiceModePaneOrder == VoiceModePaneOrder.INPUT_LEFT
             Column(
-                modifier = contentModifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                modifier = contentModifier.padding(horizontal = 20.dp, vertical = 14.dp),
             ) {
                 VoiceHeader(
                     connected = connected,
                     frontApp = frontApp,
                     remote = remote,
                     onExit = onExit,
+                    onSetRemote = onSetRemote,
+                    wide = true,
                 )
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(0.43f)
-                            .fillMaxHeight()
-                            .padding(end = 10.dp),
-                    ) {
-                        VoiceInfoPanel(
-                            finishing = finishing,
-                            externalRecording = externalRecording,
-                            connected = connected,
-                            hasMicPermission = hasMicPermission,
-                            status = status,
-                            lastText = lastText,
-                            error = error,
-                            macText = previewText,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f),
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        HomeKeysSection(
-                            enabled = connected,
-                            onKey = onSendKey,
-                            onText = onSendText,
-                        )
+                    val editorPane: @Composable () -> Unit = {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f),
+                            ) {
+                                VoiceEditableInputCard(
+                                    value = editorValue,
+                                    onValueChange = handleEditorValueChange,
+                                    connected = connected,
+                                    hasMicPermission = hasMicPermission,
+                                    readable = macInputReadable,
+                                    isDirty = isDirty,
+                                    saving = saving,
+                                    isFocused = editorFocused,
+                                    error = editorError ?: error,
+                                    syncNote = syncNote,
+                                    onFocusChange = { editorFocused = it },
+                                    onRefresh = handleEditorRefresh,
+                                    onSaveNow = {
+                                        scope.launch { saveEditorToMac(submit = false) }
+                                    },
+                                    onDismissKeyboard = handleEditorDismissKeyboard,
+                                    focusRequester = editorFocusRequester,
+                                    imeVisible = imeVisible,
+                                    realtimePush = wsPushActive && socketState.isConnected,
+                                    busyBadge = editorBusyBadge,
+                                    onTextLayoutResult = { editorTextLayout = it },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                            if (!imeVisible) {
+                                TabletKeysCard(
+                                    enabled = connected,
+                                    onKey = onSendKey,
+                                    onText = onSendText,
+                                    onInterceptKey = handleEditorKey,
+                                )
+                            }
+                        }
                     }
-                    Box(
-                        modifier = Modifier
-                            .weight(0.57f)
-                            .fillMaxHeight()
-                            .padding(start = 10.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        VoiceTalkArea(
-                            gesture = gesture,
-                            hasMicPermission = hasMicPermission,
-                            connected = connected,
-                            recording = recording,
-                            finishing = finishing,
-                            externalRecording = externalRecording,
-                            status = status,
-                            hasText = hasText,
-                            onRequestPermission = onRequestPermission,
-                            onStartTalk = onStartTalk,
-                            onStopTalk = onStopTalk,
-                            onCancelTalk = onCancelTalk,
-                            onSendInput = { onSendInput(); inputRefreshTick++ },
-                            onClearInput = { onClearInput(); inputRefreshTick++ },
+
+                    val seamColumn: @Composable () -> Unit = {
+                        Box(
                             modifier = Modifier
-                                .widthIn(max = WideButtonMaxWidth)
-                                .heightIn(max = WideButtonMaxHeight),
-                        )
+                                .width(34.dp)
+                                .fillMaxHeight(),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .padding(vertical = 10.dp)
+                                    .width(1.dp)
+                                    .fillMaxHeight()
+                                    .background(colors.line.copy(alpha = 0.55f)),
+                            )
+                            Surface(
+                                onClick = {
+                                    feedback.perform(FeedbackCue.KEY_TAP)
+                                    appSettings.toggleVoiceModePaneOrder()
+                                },
+                                shape = RoundedCornerShape(13.dp),
+                                color = colors.card,
+                                contentColor = colors.text,
+                                border = BorderStroke(1.dp, colors.line),
+                                shadowElevation = 2.dp,
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(width = 26.dp, height = 46.dp)
+                                    .semantics {
+                                        contentDescription = "互换语音模式左右两栏"
+                                        stateDescription = settingsState.voiceModePaneOrder.label
+                                        role = Role.Button
+                                    },
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    SwapArrowsGlyph(modifier = Modifier.size(14.dp), color = colors.text)
+                                }
+                            }
+                        }
+                    }
+
+                    val talkPane: @Composable () -> Unit = {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            VoiceTalkArea(
+                                gesture = gesture,
+                                hasMicPermission = hasMicPermission,
+                                connected = connected,
+                                recording = recording,
+                                finishing = finishing,
+                                externalRecording = externalRecording,
+                                status = status,
+                                onRequestPermission = onRequestPermission,
+                                onStartTalk = handleStartTalkWithCursorSync,
+                                onStopTalk = onStopTalk,
+                                onCancelTalk = onCancelTalk,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f),
+                            )
+                            VoiceActionPair(
+                                enabled = hasText && connected && !gesture.pressed && !recording,
+                                resetKey = Triple(recording, editorValue.text, hasText),
+                                onUndoRound = handleUndoRoundAction,
+                                onClear = handleClearInputAction,
+                                onSend = handleSendInputAction,
+                                height = 54.dp,
+                            )
+                        }
+                    }
+
+                    if (inputOnLeft) {
+                        Box(Modifier.weight(0.62f).fillMaxHeight()) { editorPane() }
+                        seamColumn()
+                        Box(Modifier.weight(0.38f).fillMaxHeight()) { talkPane() }
+                    } else {
+                        Box(Modifier.weight(0.38f).fillMaxHeight()) { talkPane() }
+                        seamColumn()
+                        Box(Modifier.weight(0.62f).fillMaxHeight()) { editorPane() }
                     }
                 }
             }
         } else {
             // 窄屏：大按钮占可用高度 36%，并限制在 220..300dp；其余给顶部状态、输入框预览和取消 / 反馈区。
-            val buttonHeight = if (maxHeight.value.isFinite()) {
-                (maxHeight * CompactButtonHeightFraction).coerceIn(
-                    CompactButtonMinHeight,
-                    CompactButtonMaxHeight,
-                )
+            val minH = if (tabletPortrait) TabletPortraitButtonMinHeight else CompactButtonMinHeight
+            val maxH = if (tabletPortrait) TabletPortraitButtonMaxHeight else CompactButtonMaxHeight
+            val buttonHeight = if (this@BoxWithConstraints.maxHeight.value.isFinite()) {
+                (this@BoxWithConstraints.maxHeight * CompactButtonHeightFraction).coerceIn(minH, maxH)
             } else {
                 280.dp
             }
@@ -314,48 +1029,84 @@ fun VoiceModeScreen(
                     frontApp = frontApp,
                     remote = remote,
                     onExit = onExit,
+                    onSetRemote = onSetRemote,
+                    wide = false,
                 )
                 Spacer(Modifier.height(10.dp))
-                VoiceInfoPanel(
-                    finishing = finishing,
-                    externalRecording = externalRecording,
+                VoiceEditableInputCard(
+                    value = editorValue,
+                    onValueChange = handleEditorValueChange,
                     connected = connected,
                     hasMicPermission = hasMicPermission,
-                    status = status,
-                    lastText = lastText,
-                    error = error,
-                    macText = previewText,
+                    readable = macInputReadable,
+                    isDirty = isDirty,
+                    saving = saving,
+                    isFocused = editorFocused,
+                    error = editorError ?: error,
+                    syncNote = syncNote,
+                    onFocusChange = { editorFocused = it },
+                    onRefresh = handleEditorRefresh,
+                    onSaveNow = {
+                        scope.launch { saveEditorToMac(submit = false) }
+                    },
+                    onDismissKeyboard = handleEditorDismissKeyboard,
+                    focusRequester = editorFocusRequester,
+                    imeVisible = imeVisible,
+                    realtimePush = wsPushActive && socketState.isConnected,
+                    busyBadge = editorBusyBadge,
+                    onTextLayoutResult = { editorTextLayout = it },
+                    compact = !tabletPortrait,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
                 )
-                Spacer(Modifier.height(10.dp))
-                HomeKeysSection(
-                    enabled = connected,
-                    onKey = onSendKey,
-                    onText = onSendText,
-                )
-                Spacer(Modifier.height(12.dp))
-                VoiceTalkArea(
-                    gesture = gesture,
-                    hasMicPermission = hasMicPermission,
-                    connected = connected,
-                    recording = recording,
-                    finishing = finishing,
-                    externalRecording = externalRecording,
-                    status = status,
-                    hasText = hasText,
-                    onRequestPermission = onRequestPermission,
-                    onStartTalk = onStartTalk,
-                    onStopTalk = onStopTalk,
-                    onCancelTalk = onCancelTalk,
-                    onSendInput = { onSendInput(); inputRefreshTick++ },
-                    onClearInput = { onClearInput(); inputRefreshTick++ },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(buttonHeight),
-                )
+                if (!imeVisible) {
+                    Spacer(Modifier.height(10.dp))
+                    if (tabletPortrait) {
+                        TabletKeysCard(
+                            enabled = connected,
+                            onKey = onSendKey,
+                            onText = onSendText,
+                            onInterceptKey = handleEditorKey,
+                        )
+                    } else {
+                        HomeKeysSection(
+                            enabled = connected,
+                            onKey = onSendKey,
+                            onText = onSendText,
+                            onInterceptKey = handleEditorKey,
+                            twoRowVoiceLayout = true,
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    VoiceTalkArea(
+                        gesture = gesture,
+                        hasMicPermission = hasMicPermission,
+                        connected = connected,
+                        recording = recording,
+                        finishing = finishing,
+                        externalRecording = externalRecording,
+                        status = status,
+                        onRequestPermission = onRequestPermission,
+                        onStartTalk = handleStartTalkWithCursorSync,
+                        onStopTalk = onStopTalk,
+                        onCancelTalk = onCancelTalk,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(buttonHeight),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    VoiceActionPair(
+                        enabled = hasText && connected && !gesture.pressed && !recording,
+                        resetKey = Triple(recording, editorValue.text, hasText),
+                        onUndoRound = handleUndoRoundAction,
+                        onClear = handleClearInputAction,
+                        onSend = handleSendInputAction,
+                        height = if (tabletPortrait) 52.dp else 46.dp,
+                    )
+                }
             }
+        }
         }
     }
 }
@@ -384,23 +1135,18 @@ private fun VoiceTalkArea(
     finishing: Boolean,
     externalRecording: Boolean,
     status: String,
-    hasText: Boolean,
     onRequestPermission: () -> Unit,
     onStartTalk: () -> Unit,
     onStopTalk: () -> Unit,
     onCancelTalk: () -> Unit,
-    onSendInput: () -> Unit,
-    onClearInput: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.backseatColors
-    val haptic = LocalHapticFeedback.current
+    val feedback = rememberBackseatFeedback()
     val currentOnRequestPermission by rememberUpdatedState(onRequestPermission)
     val currentOnStartTalk by rememberUpdatedState(onStartTalk)
     val currentOnStopTalk by rememberUpdatedState(onStopTalk)
     val currentOnCancelTalk by rememberUpdatedState(onCancelTalk)
-    val currentOnSendInput by rememberUpdatedState(onSendInput)
-    val currentOnClearInput by rememberUpdatedState(onClearInput)
 
     // 只在「按住」期间计时；松手 / 取消后自动归零。
     val elapsedSeconds = rememberElapsedSeconds(active = gesture.pressed)
@@ -429,17 +1175,17 @@ private fun VoiceTalkArea(
             state = gesture,
             enabled = gestureEnabled,
             onStart = {
-                // 落指反馈：一次明确的震动，不用看屏幕也知道已经开始录音。
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                // 落指反馈：仅震动不播提示音，避免被平板麦克风录入。
+                feedback.perform(FeedbackCue.VOICE_START)
                 currentOnStartTalk()
             },
             onEnd = { cancelled ->
                 if (cancelled) currentOnCancelTalk() else currentOnStopTalk()
             },
             onCancelArmedChanged = { armed ->
-                // 进入取消区：重震一下；滑回可发送区：轻震提示。
-                haptic.performHapticFeedback(
-                    if (armed) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove,
+                // 进入取消区：重震 + 低音提示；滑回可发送区：轻震 + 轻滴答。
+                feedback.perform(
+                    if (armed) FeedbackCue.UNDO_CANCEL else FeedbackCue.LIGHT_TICK,
                 )
             },
         )
@@ -515,43 +1261,6 @@ private fun VoiceTalkArea(
                     }
                 },
         )
-        // iOS 大按钮底部有「清空 / 发送」；Android 做成真正可点的两个文字按钮（按住大按钮仍说话）。
-        if (visual == VoiceButtonVisual.Idle) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                TextButton(
-                    onClick = { if (hasText) currentOnClearInput() },
-                    enabled = hasText,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = colors.dangerText,
-                        disabledContentColor = colors.text3,
-                    ),
-                    modifier = Modifier.heightIn(min = 44.dp),
-                ) {
-                    Text("← 清空", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                }
-                TextButton(
-                    onClick = { if (hasText) currentOnSendInput() },
-                    enabled = hasText,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = colors.okText,
-                        disabledContentColor = colors.text3,
-                    ),
-                    modifier = Modifier.heightIn(min = 44.dp),
-                ) {
-                    Text("发送 →", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
     }
 }
 
@@ -587,6 +1296,8 @@ private fun VoiceHeader(
     frontApp: String,
     remote: Boolean,
     onExit: () -> Unit,
+    onSetRemote: ((Boolean) -> Unit)?,
+    wide: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.backseatColors
@@ -595,56 +1306,464 @@ private fun VoiceHeader(
             .fillMaxWidth()
             .heightIn(min = 44.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (wide) {
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(colors.card)
+                    .border(1.dp, colors.line, CircleShape)
+                    .heightIn(min = 38.dp)
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(if (connected) colors.ok else colors.dangerText),
+                )
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    text = if (connected) "Mac · ${frontApp.trim().ifBlank { "—" }}" else "连接中…",
+                    color = colors.textSoft,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 220.dp),
+                )
+            }
+            if (onSetRemote != null) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (remote) colors.ok.copy(alpha = 0.14f) else colors.card)
+                        .border(
+                            1.dp,
+                            if (remote) colors.ok.copy(alpha = 0.55f) else colors.line,
+                            CircleShape,
+                        )
+                        .clickable(enabled = connected, role = Role.Switch) { onSetRemote(!remote) }
+                        .heightIn(min = 38.dp)
+                        .padding(horizontal = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    val tint = when {
+                        !connected -> colors.text3
+                        remote -> colors.okText
+                        else -> colors.text
+                    }
+                    WalkGlyph(Modifier.size(14.dp), tint)
+                    Text(
+                        text = if (remote) "遥控中" else "离开电脑",
+                        color = tint,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(colors.card)
+                    .border(1.dp, colors.line, CircleShape)
+                    .clickable(role = Role.Button, onClickLabel = "退出语音模式", onClick = onExit)
+                    .heightIn(min = 38.dp)
+                    .padding(horizontal = 15.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "退出语音模式",
+                    color = colors.text,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+        } else {
+            val feedback = rememberBackseatFeedback()
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(colors.card)
+                    .border(1.dp, colors.line, CircleShape)
+                    .clickable(role = Role.Button, onClickLabel = "切换到普通模式", onClick = onExit)
+                    .heightIn(min = 38.dp)
+                    .padding(horizontal = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "⇄",
+                    color = colors.text,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = "模式",
+                    color = colors.text,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            if (onSetRemote != null) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (remote) colors.ok.copy(alpha = 0.14f) else colors.card)
+                        .border(
+                            1.dp,
+                            if (remote) colors.ok.copy(alpha = 0.55f) else colors.line,
+                            CircleShape,
+                        )
+                        .clickable(enabled = connected, role = Role.Switch) {
+                            feedback.perform(FeedbackCue.KEY_TAP)
+                            onSetRemote(!remote)
+                        }
+                        .heightIn(min = 36.dp)
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val tint = when {
+                        !connected -> colors.text3
+                        remote -> colors.okText
+                        else -> colors.text
+                    }
+                    WalkGlyph(Modifier.size(13.dp), tint)
+                    Text(
+                        text = if (remote) "遥控中" else "离开电脑",
+                        color = tint,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(colors.card)
+                    .heightIn(min = 36.dp)
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(if (connected) colors.ok else colors.dangerText),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (connected) frontApp.trim().ifBlank { "Mac" } else "连接中…",
+                    color = colors.textSoft,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 118.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 语音模式防误触双胶囊操作栏：
+ * - 轻点一次进入 2.8s 待确认态（文案提示「再点/上滑撤回」或「再点/上滑发送」），再点一次执行；
+ * - 按住直接上滑 ≥ 44dp 松手直接执行（滑回取消）；
+ * - 长按左侧「撤回上段」原地 ≥ 550ms 未上滑时弹出确认框，确认后才清空全部。
+ */
+@Composable
+private fun VoiceActionPair(
+    enabled: Boolean,
+    resetKey: Any,
+    onUndoRound: () -> Unit,
+    onClear: () -> Unit,
+    onSend: () -> Unit,
+    height: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.backseatColors
+    val feedback = rememberBackseatFeedback()
+    var showClearConfirm by remember { mutableStateOf(false) }
+    var armedUndo by remember { mutableStateOf(false) }
+    var armedSend by remember { mutableStateOf(false) }
+
+    LaunchedEffect(enabled, resetKey) {
+        armedUndo = false
+        armedSend = false
+    }
+    LaunchedEffect(armedUndo) {
+        if (armedUndo) {
+            delay(2_800L)
+            armedUndo = false
+        }
+    }
+    LaunchedEffect(armedSend) {
+        if (armedSend) {
+            delay(2_800L)
+            armedSend = false
+        }
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        GuardedVoiceActionButton(
+            label = "撤回上段",
+            armedLabel = "再点/上滑撤回",
+            swipeLabel = "松手撤回 ↶",
+            enabled = enabled,
+            armed = armedUndo,
+            baseBg = colors.accent.copy(alpha = if (enabled) 0.12f else 0.06f),
+            armedBg = colors.accent.copy(alpha = 0.24f),
+            borderColor = colors.accent.copy(alpha = if (armedUndo) 0.72f else if (enabled) 0.36f else 0.15f),
+            contentColor = colors.accent,
+            leadingIcon = { tint ->
+                UndoGlyph(color = tint, modifier = Modifier.size(16.dp))
+            },
+            onArmToggle = {
+                armedSend = false
+                armedUndo = true
+            },
+            onExecute = {
+                armedUndo = false
+                onUndoRound()
+            },
+            onLongPress = {
+                armedUndo = false
+                armedSend = false
+                feedback.perform(FeedbackCue.UNDO_CANCEL)
+                showClearConfirm = true
+            },
+            executeCue = FeedbackCue.UNDO_CANCEL,
+            contentDesc = "撤回上段（再点或上滑确认，长按清空全部）",
+            modifier = Modifier
+                .weight(0.95f)
+                .fillMaxHeight(),
+        )
+        GuardedVoiceActionButton(
+            label = "↑ 发送",
+            armedLabel = "再点/上滑发送",
+            swipeLabel = "松手发送 ↑",
+            enabled = enabled,
+            armed = armedSend,
+            baseBg = colors.ok.copy(alpha = if (enabled) 1f else 0.38f),
+            armedBg = colors.ok,
+            borderColor = if (armedSend) Color.White.copy(alpha = 0.78f) else Color.Transparent,
+            contentColor = Color.White,
+            leadingIcon = null,
+            onArmToggle = {
+                armedUndo = false
+                armedSend = true
+            },
+            onExecute = {
+                armedSend = false
+                onSend()
+            },
+            onLongPress = null,
+            executeCue = FeedbackCue.CONFIRM,
+            contentDesc = "发送（再点或上滑确认）",
+            modifier = Modifier
+                .weight(1.05f)
+                .fillMaxHeight(),
+        )
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            containerColor = colors.card,
+            title = { Text("清空整个输入框？", fontWeight = FontWeight.Bold) },
+            text = { Text("会清掉 Mac 当前输入框里的全部文字。如果只想撤回刚才那一段，点取消后确认「撤回上段」即可。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearConfirm = false
+                        feedback.perform(FeedbackCue.UNDO_CANCEL)
+                        onClear()
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.dangerText),
+                ) {
+                    Text("清空全部", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun GuardedVoiceActionButton(
+    label: String,
+    armedLabel: String,
+    swipeLabel: String,
+    enabled: Boolean,
+    armed: Boolean,
+    baseBg: Color,
+    armedBg: Color,
+    borderColor: Color,
+    contentColor: Color,
+    leadingIcon: (@Composable (Color) -> Unit)?,
+    onArmToggle: () -> Unit,
+    onExecute: () -> Unit,
+    onLongPress: (() -> Unit)?,
+    executeCue: FeedbackCue,
+    contentDesc: String,
+    modifier: Modifier = Modifier,
+) {
+    val feedback = rememberBackseatFeedback()
+    val swipeThresholdPx = with(LocalDensity.current) { 44.dp.toPx() }
+    var dragOffsetY by remember { mutableIntStateOf(0) }
+    var swipeReady by remember { mutableStateOf(false) }
+
+    val latestEnabled by rememberUpdatedState(enabled)
+    val latestArmed by rememberUpdatedState(armed)
+    val latestOnArmToggle by rememberUpdatedState(onArmToggle)
+    val latestOnExecute by rememberUpdatedState(onExecute)
+    val latestOnLongPress by rememberUpdatedState(onLongPress)
+
+    val textColor = when {
+        !enabled && contentColor == Color.White -> Color.White.copy(alpha = 0.72f)
+        !enabled -> contentColor.copy(alpha = 0.40f)
+        else -> contentColor
+    }
+    val displayLabel = when {
+        swipeReady -> swipeLabel
+        armed -> armedLabel
+        else -> label
+    }
+
+    Box(
+        modifier = modifier
+            .offset { IntOffset(0, dragOffsetY) }
+            .clip(CircleShape)
+            .background(if (armed || swipeReady) armedBg else baseBg)
+            .then(
+                if (borderColor != Color.Transparent) {
+                    Modifier.border(if (armed || swipeReady) 1.5.dp else 1.dp, borderColor, CircleShape)
+                } else {
+                    Modifier
+                },
+            )
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                awaitPointerEventScope {
+                    while (true) {
+                        val downEvent = awaitPointerEvent(PointerEventPass.Main)
+                        val down = downEvent.changes.firstOrNull { it.pressed && !it.previousPressed } ?: continue
+                        val pointerId = down.id
+                        val startY = down.position.y
+                        val startedAt = System.currentTimeMillis()
+                        var firedLongPress = false
+                        var localSwipeReady = false
+
+                        while (true) {
+                            val remainingMs = (580L - (System.currentTimeMillis() - startedAt)).coerceAtLeast(0L)
+                            val event = if (!firedLongPress && !localSwipeReady && latestOnLongPress != null && remainingMs > 0L) {
+                                withTimeoutOrNull(remainingMs) {
+                                    awaitPointerEvent(PointerEventPass.Main)
+                                }
+                            } else {
+                                awaitPointerEvent(PointerEventPass.Main)
+                            }
+                            if (event == null) {
+                                // 手指静止按满 580ms，无需挪动即可触发清空确认框。
+                                if (!firedLongPress && !localSwipeReady && latestOnLongPress != null) {
+                                    firedLongPress = true
+                                    dragOffsetY = 0
+                                    swipeReady = false
+                                    latestOnLongPress?.invoke()
+                                }
+                                continue
+                            }
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            if (!change.pressed) {
+                                dragOffsetY = 0
+                                swipeReady = false
+                                if (!firedLongPress && latestEnabled) {
+                                    if (localSwipeReady) {
+                                        feedback.perform(executeCue)
+                                        latestOnExecute()
+                                    } else if (latestArmed) {
+                                        feedback.perform(executeCue)
+                                        latestOnExecute()
+                                    } else {
+                                        feedback.perform(FeedbackCue.LIGHT_TICK)
+                                        latestOnArmToggle()
+                                    }
+                                }
+                                break
+                            }
+                            val dy = startY - change.position.y
+                            if (dy > 6f) {
+                                val visualShift = -(dy * 0.28f).coerceAtMost(14f).roundToInt()
+                                dragOffsetY = visualShift
+                            } else {
+                                dragOffsetY = 0
+                            }
+                            val nowReady = dy >= swipeThresholdPx
+                            if (nowReady != localSwipeReady) {
+                                localSwipeReady = nowReady
+                                swipeReady = nowReady
+                                feedback.perform(
+                                    if (nowReady) executeCue else FeedbackCue.LIGHT_TICK,
+                                )
+                            }
+                            if (!firedLongPress && !localSwipeReady && dy < 16f &&
+                                latestOnLongPress != null &&
+                                System.currentTimeMillis() - startedAt >= 580L
+                            ) {
+                                firedLongPress = true
+                                dragOffsetY = 0
+                                swipeReady = false
+                                latestOnLongPress?.invoke()
+                            }
+                            change.consume()
+                        }
+                    }
+                }
+            }
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = contentDesc
+                onClick(label = displayLabel) {
+                    if (!enabled) return@onClick false
+                    if (armed) onExecute() else onArmToggle()
+                    true
+                }
+            },
+        contentAlignment = Alignment.Center,
     ) {
         Row(
-            modifier = Modifier
-                .clip(CircleShape)
-                .background(colors.card)
-                .border(1.dp, colors.line, CircleShape)
-                .clickable(role = Role.Button, onClickLabel = "切换到普通模式", onClick = onExit)
-                .heightIn(min = 44.dp)
-                .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
+            if (!armed && !swipeReady && leadingIcon != null) {
+                leadingIcon(textColor)
+            }
             Text(
-                text = "⇄",
-                color = colors.text,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "切换模式",
-                color = colors.text,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
+                text = displayLabel,
+                color = textColor,
+                fontSize = if (armed || swipeReady) 13.5.sp else 14.5.sp,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
-            )
-        }
-        Spacer(Modifier.weight(1f))
-        Row(
-            modifier = Modifier
-                .clip(CircleShape)
-                .background(colors.card)
-                .heightIn(min = 36.dp)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(if (connected) colors.ok else colors.dangerText),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = if (connected) frontApp.trim().ifBlank { "Mac" } else "连接中…",
-                color = colors.textSoft,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 150.dp),
             )
         }
     }

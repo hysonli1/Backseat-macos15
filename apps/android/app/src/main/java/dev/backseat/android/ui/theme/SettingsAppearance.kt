@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -40,10 +41,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.backseat.android.audio.FeedbackCue
+import dev.backseat.android.audio.KeySoundPlayer
 import dev.backseat.android.data.AppSettings
 import dev.backseat.android.data.AppSettingsState
 import dev.backseat.android.data.MultiFingerAction
 import dev.backseat.android.data.SendShortcut
+import dev.backseat.android.data.SoundFeedbackMode
 import dev.backseat.android.data.ThemeMode
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -102,6 +106,7 @@ fun SettingsAppearanceSection(
 fun SettingsControlsSection(
     state: AppSettingsState,
     onHapticEnabledChange: (Boolean) -> Unit,
+    onSoundFeedbackModeChange: (SoundFeedbackMode) -> Unit = {},
     onMouseSensitivityChange: (Float) -> Unit,
     onScrollSensitivityChange: (Float) -> Unit,
     onThreeFingerActionChange: (MultiFingerAction) -> Unit,
@@ -146,6 +151,19 @@ fun SettingsControlsSection(
             checked = state.hapticEnabled,
             onCheckedChange = onHapticEnabledChange,
         )
+        IosSettingsDivider()
+        val context = LocalContext.current
+        SoundFeedbackSelector(
+            value = state.soundFeedbackMode,
+            onValueChange = { mode ->
+                onSoundFeedbackModeChange(mode)
+                val player = KeySoundPlayer.get(context)
+                if (mode.isActive(player.hasVibrator)) {
+                    player.preload()
+                    player.play(FeedbackCue.KEY_TAP)
+                }
+            },
+        )
     }
 }
 
@@ -159,6 +177,7 @@ fun SettingsControlsSection(
     SettingsControlsSection(
         state = state,
         onHapticEnabledChange = settings::setHapticEnabled,
+        onSoundFeedbackModeChange = settings::setSoundFeedbackMode,
         onMouseSensitivityChange = settings::setMouseSensitivity,
         onScrollSensitivityChange = settings::setScrollSensitivity,
         onThreeFingerActionChange = settings::setThreeFingerAction,
@@ -355,6 +374,44 @@ fun SendShortcutSelector(
             onSelect = { key ->
                 expanded = false
                 SendShortcut.entries.firstOrNull { it.name == key }?.let(onValueChange)
+            },
+            menuWidth = menuWidth,
+            offsetX = offsetX,
+        )
+    }
+}
+
+/** iOS 设置行式按键提示音选择器：无马达时自动 / 始终开启 / 关闭。 */
+@Composable
+private fun SoundFeedbackSelector(
+    value: SoundFeedbackMode,
+    onValueChange: (SoundFeedbackMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var rowWidthPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val menuWidth = 280.dp
+    val offsetX = with(density) { maxOf(0.dp, rowWidthPx.toDp() - menuWidth) }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .onSizeChanged { rowWidthPx = it.width },
+    ) {
+        IosSettingsRow(
+            title = "按键提示音",
+            value = value.label,
+            onClick = { expanded = true },
+            chevron = IosRowChevron.Picker,
+        )
+        IosPickerMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            options = SoundFeedbackMode.entries.map { IosPickerOption(it.name, it.label) },
+            selectedKey = value.name,
+            onSelect = { key ->
+                expanded = false
+                SoundFeedbackMode.entries.firstOrNull { it.name == key }?.let(onValueChange)
             },
             menuWidth = menuWidth,
             offsetX = offsetX,

@@ -87,13 +87,12 @@ internal fun HomeHeader(
 
 /** 连接胶囊：连接后显示 `Mac · 前台 App`（对应 iOS header），未连接时显示「连接中…」。 */
 @Composable
-private fun ConnectionCapsule(state: AppUiState, modifier: Modifier = Modifier) {
+internal fun ConnectionCapsule(state: AppUiState, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.backseatColors
     val connected = state.connected
     Surface(modifier = modifier.height(40.dp), shape = CircleShape, color = colors.card) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -121,7 +120,7 @@ private fun ConnectionCapsule(state: AppUiState, modifier: Modifier = Modifier) 
  * 用 Switch 语义 + stateDescription，读屏会说「离开电脑，开关，已开启 / 已关闭」；未连接时禁用。
  */
 @Composable
-private fun RemoteToggle(state: AppUiState, onSetRemote: (Boolean) -> Unit) {
+internal fun RemoteToggle(state: AppUiState, onSetRemote: (Boolean) -> Unit) {
     val colors = MaterialTheme.backseatColors
     val enabled = state.connected
     val active = state.remote
@@ -166,7 +165,7 @@ private fun RemoteToggle(state: AppUiState, onSetRemote: (Boolean) -> Unit) {
 
 /** 极致语音模式圆形图标按钮（对齐 iOS header 的 waveform 按钮）。 */
 @Composable
-private fun VoiceModeIconButton(onClick: () -> Unit) {
+internal fun VoiceModeIconButton(onClick: () -> Unit) {
     val colors = MaterialTheme.backseatColors
     Surface(
         onClick = onClick,
@@ -189,7 +188,7 @@ private fun VoiceModeIconButton(onClick: () -> Unit) {
 
 /** 设置圆形图标按钮（对齐 iOS header 的 sliders 按钮）。 */
 @Composable
-private fun SettingsIconButton(onClick: () -> Unit) {
+internal fun SettingsIconButton(onClick: () -> Unit) {
     val colors = MaterialTheme.backseatColors
     Surface(
         onClick = onClick,

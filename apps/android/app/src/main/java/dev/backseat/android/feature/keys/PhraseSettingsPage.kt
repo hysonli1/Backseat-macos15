@@ -72,58 +72,66 @@ internal fun PhraseSettingsPage(
     store: PhraseStore,
     onDismiss: () -> Unit,
 ) {
+    CompactSubpage(title = "快捷短语", onBack = onDismiss) {
+        PhraseSettingsContent(store = store, modifier = Modifier.fillMaxSize())
+    }
+}
+
+/** 快捷短语管理列表主体（不含外框，供全屏子页与平板抽屉共用）。 */
+@Composable
+internal fun PhraseSettingsContent(
+    store: PhraseStore,
+    modifier: Modifier = Modifier,
+) {
     val phrases by store.phrases.collectAsStateWithLifecycle()
     val colors = MaterialTheme.backseatColors
 
-    CompactSubpage(title = "快捷短语", onBack = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Column(Modifier.widthIn(max = 640.dp).fillMaxWidth()) {
-                IosSettingsSection(
-                    footer = "打开开关才显示在主屏；拖右侧把手排序。",
-                ) {
-                    if (phrases.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 22.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "还没有快捷短语，点下面「添加短语」。",
-                                color = colors.text2,
-                                fontSize = 15.sp,
+    Column(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Column(Modifier.widthIn(max = 640.dp).fillMaxWidth()) {
+            IosSettingsSection(
+                footer = "打开开关才显示在主屏；拖右侧把手排序。",
+            ) {
+                if (phrases.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 22.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "还没有快捷短语，点下面「添加短语」。",
+                            color = colors.text2,
+                            fontSize = 15.sp,
+                        )
+                    }
+                } else {
+                    phrases.forEachIndexed { index, phrase ->
+                        key(phrase.id) {
+                            PhraseSettingsRow(
+                                phrase = phrase,
+                                index = index,
+                                lastIndex = phrases.lastIndex,
+                                onUpdate = { id, text -> store.setText(id, text) },
+                                onToggle = { id, enabled -> store.setEnabled(id, enabled) },
+                                onDelete = { id -> store.remove(id) },
+                                onMove = { id, toIndex ->
+                                    val from = phrases.indexOfFirst { it.id == id }
+                                    if (from >= 0) store.move(from, toIndex)
+                                },
                             )
                         }
-                    } else {
-                        phrases.forEachIndexed { index, phrase ->
-                            key(phrase.id) {
-                                PhraseSettingsRow(
-                                    phrase = phrase,
-                                    index = index,
-                                    lastIndex = phrases.lastIndex,
-                                    onUpdate = { id, text -> store.setText(id, text) },
-                                    onToggle = { id, enabled -> store.setEnabled(id, enabled) },
-                                    onDelete = { id -> store.remove(id) },
-                                    onMove = { id, toIndex ->
-                                        val from = phrases.indexOfFirst { it.id == id }
-                                        if (from >= 0) store.move(from, toIndex)
-                                    },
-                                )
-                            }
-                            if (index != phrases.lastIndex) IosSettingsDivider()
-                        }
+                        if (index != phrases.lastIndex) IosSettingsDivider()
                     }
-                    IosSettingsDivider()
-                    IosSettingsRowAdd(onClick = { store.addEmpty() })
                 }
-                Spacer(Modifier.height(24.dp))
+                IosSettingsDivider()
+                IosSettingsRowAdd(onClick = { store.addEmpty() })
             }
+            Spacer(Modifier.height(24.dp))
         }
     }
 }

@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.backseat.android.data.PendingApproval
+import dev.backseat.android.ui.theme.backseatColors
 import kotlinx.coroutines.delay
 
 /** 卡片点击后的本地短暂锁定时长：防误触重复提交；锁满仍未消失（例如网络失败）会自动恢复。 */
@@ -92,18 +93,19 @@ fun ApprovalCard(
         }
     }
 
+    val colors = MaterialTheme.backseatColors
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-            contentColor = MaterialTheme.colorScheme.onSurface,
+            containerColor = colors.card,
+            contentColor = colors.text,
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = if (risky) {
-            BorderStroke(1.5.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.7f))
+            BorderStroke(1.5.dp, colors.dangerText.copy(alpha = 0.65f))
         } else {
-            null
+            BorderStroke(1.dp, colors.line.copy(alpha = 0.65f))
         },
     ) {
         Column(
@@ -159,23 +161,18 @@ fun ApprovalCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 // 拒绝：error 色描边按钮
-                OutlinedButton(
+                Button(
                     onClick = { submit(ApprovalDecision.DENY) },
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = ACTION_MIN_HEIGHT),
                     enabled = actionsEnabled,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error,
-                    ),
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (actionsEnabled) {
-                            MaterialTheme.colorScheme.error.copy(alpha = 0.65f)
-                        } else {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-                        },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.dangerBg,
+                        contentColor = colors.dangerText,
+                        disabledContainerColor = colors.dangerBg.copy(alpha = 0.45f),
+                        disabledContentColor = colors.dangerText.copy(alpha = 0.45f),
                     ),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 ) {
@@ -193,10 +190,12 @@ fun ApprovalCard(
                         .weight(1f)
                         .heightIn(min = ACTION_MIN_HEIGHT),
                     enabled = actionsEnabled,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        containerColor = colors.ok,
+                        contentColor = androidx.compose.ui.graphics.Color.White,
+                        disabledContainerColor = colors.raised,
+                        disabledContentColor = colors.text3,
                     ),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 ) {
