@@ -49,7 +49,7 @@ adb shell getprop ro.build.version.release
 
 - 手动配对（`POST /pair`）+ token 保存
 - `/api/state` 轮询
-- 按住说话：`AudioRecord` 16 kHz / 单声道 / PCM16 → `/api/mic/start` → `/api/mic/chunk` → `/api/mic/end`
+- 按住说话：`AudioRecord` 16 kHz / 单声道 / PCM16 → `/api/mic/start` → `/api/mic/chunk` → `/api/mic/end`；语音输入链路排查可看 `adb logcat -s BackseatVoice`（engine / 分片 / 峰值 / Mac 返回），触控板手势看 `BackseatTrackpad`
 - 常用键：回车、退格、Esc、Tab（`/api/key`）
 - 文字输入：`/api/prompt`
 - mDNS 发现（`_backseat._tcp`）与手动地址/配对码并存
@@ -66,6 +66,7 @@ adb shell getprop ro.build.version.release
 - 「收件箱」tab：本地离线队列、手动文本、系统中文语音识别、单条/全部发送
 - 设置持久化：外观（跟随系统/浅色/深色）、触觉反馈、鼠标/滚动灵敏度、三指/四指动作、目标 App；iOS 风格深浅主题（珊瑚橙；深色背景/卡片/按键已整体提亮一档）
 - 语音前台服务：按住说话时启动，通知「正在说话」+ 结束并发送 / 取消 / 打开 Backseat
+- Mac 端 `Backseat Mic` 回环驱动已修复：`ReadInput` 读取最近已写入帧而不是按 `mInputTime` 抢占，避免微信输入法收到静音后切回内置麦克风
 - 审批高优先级通知（带允许/拒绝/交回电脑动作）、快捷设置磁贴（打开 App）、POST_NOTIFICATIONS 请求
 - 8 个测试类 / 70 个 JUnit 单元测试；`scripts/android-smoke.sh` 冒烟脚本（支持 `--walk-tabs`）；`TESTING.md`
 - 触控板读取设置：鼠标/滚动灵敏度实时生效、触觉反馈、三/四指轻扫（SPACES/PAGES，WS 下 open/key，HTTP 按键回退）

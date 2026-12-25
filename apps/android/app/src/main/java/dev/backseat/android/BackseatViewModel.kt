@@ -1,6 +1,7 @@
 package dev.backseat.android
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.backseat.android.audio.VoiceSession
@@ -19,6 +20,8 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 enum class AppScreen { PAIR, MAIN }
+
+private const val VOICE_LOG_TAG = "BackseatVoice"
 
 data class AppUiState(
     val screen: AppScreen = AppScreen.PAIR,
@@ -56,6 +59,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
     private var pollJob: Job? = null
     private var startJob: Job? = null
     private var voice: VoiceSession? = null
+    private var voiceEngine: String? = null
     private var held = false
     private var talkGeneration = 0
 
@@ -260,6 +264,8 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
             var micStarted = false
             try {
                 val engine = api.startMic(s.host, port, s.token, id)
+                voiceEngine = engine
+                Log.d(VOICE_LOG_TAG, "mic/start id=$id engine=$engine targetHost=${s.host}:${port}")
                 micStarted = true
 
                 if (!held || generation != talkGeneration) {
@@ -270,6 +276,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
 
                 val session = VoiceSession(api, s.host, port, s.token, id)
                 session.startRecording()
+                Log.d(VOICE_LOG_TAG, "recording started engine=$engine")
 
                 if (!held || generation != talkGeneration) {
                     try {
@@ -301,6 +308,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                 if (generation == talkGeneration) {
                     held = false
                     VoiceForegroundService.stop(getApplication())
+                    Log.w(VOICE_LOG_TAG, "startTalk failed: ${e.message}")
                     _ui.update {
                         it.copy(
                             recording = false,
@@ -323,11 +331,22 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
             return
         }
         voice = null
+        val stats = session.stats.value
+        Log.d(
+            VOICE_LOG_TAG,
+            "stopTalk engine=$voiceEngine chunks=${stats.chunksSent} bytes=${stats.bytesSent} " +
+                "peak=${stats.peakLevel} chunkError=${stats.chunkError} readError=${stats.readError}",
+        )
         _ui.update { it.copy(recording = true, status = "正在收尾…") }
         viewModelScope.launch {
             try {
-                val text = session.stop()
-                val clean = text?.trim().orEmpty()
+                val result = session.stopDetailed()
+                val clean = result?.text?.trim().orEmpty()
+                Log.d(
+                    VOICE_LOG_TAG,
+                    "mic/end resultEngine=${result?.engine} target=${result?.target} " +
+                        "textLen=${result?.text?.length ?: -1} cleanLen=${clean.length}",
+                )
                 _ui.update {
                     it.copy(
                         recording = false,
@@ -337,6 +356,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
             } catch (e: Exception) {
+                Log.w(VOICE_LOG_TAG, "mic/end failed: ${e.message}")
                 _ui.update {
                     it.copy(
                         recording = false,
@@ -352,6 +372,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
     fun cancelTalk() {
         if (!held) return
         held = false
+        Log.d(VOICE_LOG_TAG, "cancelTalk engine=$voiceEngine")
         VoiceForegroundService.stop(getApplication())
         talkGeneration++
         val session = voice

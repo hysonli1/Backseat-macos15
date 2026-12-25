@@ -567,13 +567,17 @@ static OSStatus D_DoIOOperation(AudioServerPlugInDriverRef d, AudioObjectID dev,
         if (end > gWriteEnd) gWriteEnd = end;
         os_unfair_lock_unlock(&gRingLock);
     } else if (operation == kAudioServerPlugInIOOperationReadInput) {
-        // 输入端：把同一段采样时间的声音读出来。没人写过的部分是静音
-        SInt64 start = (SInt64)info->mInputTime.mSampleTime;
+        // 输入端：读最近一次已经写入的回环数据（gWriteEnd 之前的 frames 帧）。
+        // 不能直接用 mInputTime 去索引：回环设备的输入客户端和输出客户端是独立的 IO 线程，
+        // 输入经常先于同一周期的输出运行，此时 mInputTime 指向尚未写入的位置，会读到全静音。
+        // 用已完成的写入块做回环，读端最多只比写端晚一个缓冲区，语音输入法才不会收到 5 秒静音。
         os_unfair_lock_lock(&gRingLock);
-        SInt64 validFrom = gWriteEnd - kRingFrames;
+        SInt64 end = gWriteEnd;
+        SInt64 start = end - (SInt64)frames;
+        SInt64 validFrom = end - kRingFrames;
         for (UInt32 i = 0; i < frames; i++) {
             SInt64 t = start + i;
-            if (t >= validFrom && t < gWriteEnd) {
+            if (t >= validFrom && t < end) {
                 SInt64 pos = ((t % kRingFrames) + kRingFrames) % kRingFrames;
                 buffer[i * kChannels] = gRing[pos * kChannels];
                 buffer[i * kChannels + 1] = gRing[pos * kChannels + 1];

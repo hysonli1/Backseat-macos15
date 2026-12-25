@@ -384,3 +384,14 @@ apps/android/app/src/main/java/dev/backseat/android/
 - **原因 1：WebSocket 每约 20 秒断开**。修复前日志 `12:40:51.007` / `12:41:11.543` / `12:41:32.187` 三次 `EOFException`，间隔约 20.5s，与 OkHttp `pingInterval=20s` 一致；断线期间滚动退到 HTTP 并出现 30fps 卡顿（12:41:11.79 一次滚动正好撞上）。修复：`InputSocketClient` 去掉客户端 ping，保留自动重连。验证：页面静置 25s 连接保持 ESTABLISHED；后续 28 次手势期间无 socket 事件；滚动帧全部走 WS。
 - **原因 2：两指滚动误判为捏合**。修复前 25 次两指手势 11 次 PINCH、无滚动帧（如 `pinch=33.5 pan=19.7`）。修复：判定从「逐帧 abs(dd) 累加」改为「相对两指落下的净间距变化 + 净质心平移」，并要求连续两帧满足捏合候选才进入 PINCH；`PINCH_DOMINANCE` 先设 1.6，再按用户试用依次试 2.0 / 1.8 / 1.7 / 1.6，最终采用 **1.65**。1.65 版日志（`-5.txt`）：28 次手势，24 次 twoMode 判定中 22 SCROLL / 2 PINCH，无 socket 断开；用户确认使用 1.65。
 - 说明：`ZOOM_GAIN` 未改（仍是 1.2，仅调捏合识别门槛）；`trackpadLog` 仍是逐帧 debug 日志，发布前可关闭。手机当前安装 1.65 版本。单元测试 70 通过。
+
+
+### 第十七波 手机语音输入 Mac 端无内容（2026-12-25 13:24）
+
+- **现象**：Android 按住说话后 UI 显示「已发送」，但 Mac 输入框没有识别内容。
+- **Android 诊断日志（新增 `BackseatVoice` tag）**：`BackseatViewModel` 在 `mic/start` 记 engine/targetHost，`stopTalk` 记 chunks/bytes/peak/chunkError/readError，`mic/end` 用 `stopDetailed()` 记 Mac 返回的 engine/target/textLen。实测 engine=ime、163 分片 / 333,824 字节、峰值 0.515，Mac 返回 `engine=ime target=DSH NEXT textLen=0`（ime 模式 textLen 0 正常）；说明 Android 采集、发送、HTTP 接口均正常。
+- **Mac 侧**：原 Backseat 进程 stdout 是 /dev/null，改为 `open -g -a Backseat --stdout /private/tmp/backseat.log --stderr ...` 重启后拿到日志；Mac 日志显示 `开始说话（微信输入法）→ DSH NEXT，光标在输入框`，且 `MicStream` 的 audioNote 报收到 90 段 5.7 秒、最大音量 -19 dB。
+- **微信输入法麦克风设置**：WeType 3.0.5 可以单独选择麦克风；一开始选的是 `AppleHDAEngineInput`（内置麦）。在微信输入法 → 语音输入 → 麦克风 里改为「自动（跟随系统默认输入设备）」或 `Backseat Mic` 后，日志确认 WeType 开始使用 `BackseatMic_UID`。注意 Backseat 说话期间会把系统默认输入临时切到 Backseat Mic，说完还原。
+- **真正根因：BackseatMic HAL 驱动回环读时序**。`mac/Driver/BackseatMic.c` 的 `ReadInput` 按 `mInputTime` 去环形缓冲区读取；独立输入/输出 IO 客户端同一周期里输入可能先于输出执行，此时读取位置尚未写入，WeType 收到约 5 秒静音后切回内置麦克风，因此没有文字。修复：`ReadInput` 改为读取 `gWriteEnd` 之前最近 `frames` 帧（已经完成的写入块）；这样读端最多晚一个缓冲区，不依赖输入/输出线程调度顺序。
+- **安装与验证**：`bash scripts/build-driver.sh` 编译，管理员权限安装到 `/Library/Audio/Plug-Ins/HAL/BackseatMic.driver`（旧驱动备份 `/private/tmp/BackseatMic.driver.bak`），`killall coreaudiod` 后重启 Backseat（日志重定向到 `/private/tmp/backseat.log`）。用户 13:23 按住说话后确认「现在好像能识别了」；Mac 日志 `[13:23:44] 开始说话（微信输入法）→ DSH NEXT`、`[13:23:50] 微信输入法上屏 → DSH NEXT；收到 90 段 5.7 秒，最大音量 -19 dB`，Android 日志 engine=ime、89 分片、峰值 0.529、无错误。
+- **备注**：独立 Swift 回环测试因终端没有麦克风权限（CoreAudio 日志 `Client is not granted access`）测到的全 0 不可信，最终以真实微信输入法 + 用户确认为准。后续可继续精简 `BackseatVoice` / `BackseatTrackpad` 的 debug 日志。
