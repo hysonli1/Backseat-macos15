@@ -81,11 +81,9 @@ adb shell getprop ro.build.version.release
 
 ## 还没有做 / 待完善
 
-- 真机验收：通知内联动作真实点击（结束并发送 / 取消 / 打开 Backseat）、后台与息屏按住说话
+- 真机验收：通知内联动作真实点击（MIUI 通知栏折叠时未显示按钮；已用真实审批验证通知深链、审批页动作和语音前台服务通知）、后台/息屏按住说话
 - 平板横屏 / 宽屏最新 UI（等连接平板后再做；手机不考虑横屏）
 - VoiceMode「发送 →」真实点击（会向 Mac 前台应用发送回车，暂未向当前 DSH 会话发测试消息）
-- 审批页 / 收件箱页 / Mac 输入框页的 iOS 风格细化
-- 发布签名：当前没有 `keystore.properties`，release 产物是 unsigned
 - 可选项：Compose / Robolectric 仪器测试、更多手势单测；触摸延迟暂不处理
 
 当前版本：**0.2.0**（versionCode 2）。触控板与语音逐帧诊断日志只在 debug 构建输出（`BackseatTrackpad` / `BackseatVoice`）；release 构建自动关闭。
@@ -108,7 +106,7 @@ cp keystore.properties.example keystore.properties   # 填入自己的 keystore 
 ./gradlew :app:assembleRelease
 ```
 
-没有 `keystore.properties` 时也能成功构建，但产物是未签名的 `app-release-unsigned.apk`，不能直接安装。
+本机已生成 `keystore.properties` 和 `backseat-release.keystore`（均被 gitignore，不提交）；现在 `assembleRelease` 会产出可安装的签名包 `app/build/outputs/apk/release/app-release.apk`。**请备份 keystore 和本地 properties 里的密码**，后续升级必须用同一把 key。没有该配置时仍会构建未签名 `app-release-unsigned.apk`。
 `keystore.properties` / `*.jks` / `*.keystore` 不提交到仓库。
 
 ## 说明

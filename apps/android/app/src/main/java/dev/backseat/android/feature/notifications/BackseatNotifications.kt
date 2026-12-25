@@ -27,7 +27,7 @@ import java.security.MessageDigest
  * 设计要点：
  * - 一条审批一个通知，通知 ID 由审批 id 稳定派生（[approvalNotificationId]），同一 id 再次显示会原地更新；
  *   点击通知打开 [MainActivity]（extras 带 [EXTRA_APPROVAL_ID] 与 [EXTRA_OPEN_TAB] = [TAB_APPROVALS]，
- *   供 Lead 以后做深链到「审批」tab；当前 MainActivity 尚未读取这些 extras，打开后停留在原 tab）。
+ *   供 MainActivity 深链到「审批」子页 / 审批 sheet）。
  * - 审批正文只包含 project / tool / title / detail 与高风险规则名，**绝不包含 host / port / token**。
  *   内联动作需要的 host/port/token 只放在显式、不可变（`FLAG_IMMUTABLE`）的 PendingIntent extras 里，
  *   由系统 PendingIntent 记录持有，并交给同进程、`exported="false"` 的 [ApprovalActionReceiver]；

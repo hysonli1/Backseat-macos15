@@ -468,3 +468,13 @@ apps/android/app/src/main/java/dev/backseat/android/
 - **主屏过滤**：`CompactHomeContent`、`PhraseSection` 只展示 `enabled && text.isNotBlank()` 的短语；设置页「快捷短语」的「N 条显示中」只统计可见短语。
 - **真机验证**（手机竖屏）：空行新增截图 `/private/tmp/phrases-add-empty.png`；在空行输入 `testphrase`，store 显示 enabled=false；开关打开后 enabled=true；拖把手从第 2 行拖到第 1 行，store 顺序变为 testphrase/236206；红色减号删除临时短语，恢复只剩既有 236206；关闭 236206 显示后设置显示「0 条显示中」，重新打开后「1 条显示中」且主屏出现 236206。临时短语已删除，既有 236206 保持 enabled=true。
 - **说明**：空行草稿在内存/当前会话可编辑；重启时 `decodePhrases` 仍会跳过空文字，因此未填内容的空行不会长期保留（与旧解码清理策略一致）。iOS 的「恢复默认」未加（Android 没有默认短语集合）。
+
+
+### 第二十五波 通知/前台服务验收 + release 签名（2026-12-25 14:32）
+
+- **真实审批通知验收**：临时 `POST /api/mode {"remote":true}` + 本机 `/hook/PermissionRequest`（Bash `echo notification-test`，挂起 curl 保持审批），Android 收到「需要审批 · tmp / Bash：运行命令」通知；点通知成功深链到「审批」页（`待审批（1）`），点页面「交回电脑」后 hook 返回、pending 清空、Mac 日志 `转到电脑`。测试结束已恢复 `remote=false`，临时请求已结束；未执行真实命令。
+- **通知内联按钮限制**：MIUI 通知栏里该审批通知折叠显示，adb 多次下滑/点击均未展开出「允许 / 拒绝 / 交回电脑」按钮；`dumpsys notification` 确认 3 个 PendingIntent 动作存在。因此“真实通知栏内联按钮点击”仍未验收，需要原生 Android / 能展开动作的 ROM 或后续单独验证。
+- **语音前台服务**：按住说话期间 `dumpsys activity services` 确认 `VoiceForegroundService` `isForeground=true foregroundId=1001 types=0x80`，通知 `正在说话` 带 3 个 actions（结束并发送 / 取消 / 打开）；松手后服务退出。未做后台/息屏实际按住录音验收。
+- **Release 签名**：生成 `apps/android/backseat-release.keystore`（PKCS12，alias `backseat`，随机强密码，均被 `.gitignore` 忽略）和 `apps/android/keystore.properties`（0600）；`./gradlew :app:assembleRelease` 成功产出 `apps/android/app/build/outputs/apk/release/app-release.apk`（7.1MB）；`apksigner verify` 通过 v2 签名。密码只存在本地 properties，**需要备份**；未在手机安装（与已装 debug 签名冲突，不能覆盖安装且不想清用户数据）。
+- **清理**：移除 MainActivity 未使用的 `TargetPickerDialog` import；修正 home README 目标 App 入口说明和 BackseatNotifications 关于深链的过期注释；README 待办列表更新。
+- **范围决定（用户）**：基本功能对齐 iOS 即可，不新增功能；不再做 Mac 地址设置、短语恢复默认、VoiceMode 左右滑、目标 App 菜单搜索/刷新、真实波形等。
