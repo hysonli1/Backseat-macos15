@@ -23,6 +23,11 @@ enum class AppScreen { PAIR, MAIN }
 
 private const val VOICE_LOG_TAG = "BackseatVoice"
 
+/** 语音链路逐次诊断日志：只在 debug 构建输出，release 不刷 logcat。 */
+private fun voiceLog(message: String) {
+    if (BuildConfig.DEBUG) Log.d(VOICE_LOG_TAG, message)
+}
+
 data class AppUiState(
     val screen: AppScreen = AppScreen.PAIR,
     val host: String = "",
@@ -265,7 +270,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
             try {
                 val engine = api.startMic(s.host, port, s.token, id)
                 voiceEngine = engine
-                Log.d(VOICE_LOG_TAG, "mic/start id=$id engine=$engine targetHost=${s.host}:${port}")
+                voiceLog("mic/start id=$id engine=$engine targetHost=${s.host}:${port}")
                 micStarted = true
 
                 if (!held || generation != talkGeneration) {
@@ -276,7 +281,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
 
                 val session = VoiceSession(api, s.host, port, s.token, id)
                 session.startRecording()
-                Log.d(VOICE_LOG_TAG, "recording started engine=$engine")
+                voiceLog("recording started engine=$engine")
 
                 if (!held || generation != talkGeneration) {
                     try {
@@ -332,8 +337,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
         }
         voice = null
         val stats = session.stats.value
-        Log.d(
-            VOICE_LOG_TAG,
+        voiceLog(
             "stopTalk engine=$voiceEngine chunks=${stats.chunksSent} bytes=${stats.bytesSent} " +
                 "peak=${stats.peakLevel} chunkError=${stats.chunkError} readError=${stats.readError}",
         )
@@ -342,8 +346,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
             try {
                 val result = session.stopDetailed()
                 val clean = result?.text?.trim().orEmpty()
-                Log.d(
-                    VOICE_LOG_TAG,
+                voiceLog(
                     "mic/end resultEngine=${result?.engine} target=${result?.target} " +
                         "textLen=${result?.text?.length ?: -1} cleanLen=${clean.length}",
                 )
@@ -372,7 +375,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
     fun cancelTalk() {
         if (!held) return
         held = false
-        Log.d(VOICE_LOG_TAG, "cancelTalk engine=$voiceEngine")
+        voiceLog("cancelTalk engine=$voiceEngine")
         VoiceForegroundService.stop(getApplication())
         talkGeneration++
         val session = voice

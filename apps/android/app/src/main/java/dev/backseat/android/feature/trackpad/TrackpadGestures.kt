@@ -2,6 +2,7 @@ package dev.backseat.android.feature.trackpad
 
 import android.os.SystemClock
 import android.util.Log
+import dev.backseat.android.BuildConfig
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -22,7 +23,7 @@ import kotlin.math.roundToInt
 internal const val TRACKPAD_LOG_TAG = "BackseatTrackpad"
 
 internal fun trackpadLog(message: String) {
-    Log.d(TRACKPAD_LOG_TAG, message)
+    if (BuildConfig.DEBUG) Log.d(TRACKPAD_LOG_TAG, message)
 }
 
 /** 双指捏合 → 缩放的增益（与 iOS 端一致）：两指距离增大 1px，zoom 量约 1.2。 */

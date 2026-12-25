@@ -420,3 +420,13 @@ apps/android/app/src/main/java/dev/backseat/android/
 - **横屏发现的问题**：在手机横屏（仅用于宽屏回归）测试宽屏 `TalkTab` 时，录音遮罩内容高度不足，取消圈和提示重叠。`RecordingOverlay` 改为 `BoxWithConstraints` 自适应：`maxHeight < 520dp` 使用紧凑尺寸（176dp 卡片、56/68dp 取消圈、较小字体和间距），竖屏保持原大布局。竖屏复测截图 `/private/tmp/portrait-overlay-final.png` 正常。
 - **用户决定**：手机不考虑横屏，横屏/平板适配等连接平板后再做。手机已恢复原旋转设置（accelerometer_rotation=0, user_rotation=0），竖屏 compact 主屏正常。
 - **仍未验证**：通知内联动作真实点击、后台/息屏按住说话、平板横屏/宽屏、VoiceMode「发送 →」（会向 Mac 前台 DSH NEXT 真正回车，暂未向当前会话发测试消息）。
+
+
+### 第二十一波 发布前清理（2026-12-25 13:54）
+
+- **调试日志**：`trackpadLog` 与 `BackseatViewModel.voiceLog` 改为只在 `BuildConfig.DEBUG` 输出；为此在 `app/build.gradle.kts` 的 `buildFeatures` 打开 `buildConfig = true`（AGP 默认不再生成 BuildConfig，release 编译曾因此失败）。错误级 `Log.w` 保留。
+- **版本**：`versionCode = 2`，`versionName = "0.2.0"`；已把新 debug APK 安装到手机并确认 `dumpsys package` 显示 0.2.0 / versionCode 2，debug 下 `BackseatVoice` 日志仍可见。
+- **Android 构建**：`./gradlew :app:assembleDebug :app:testDebugUnitTest :app:assembleRelease` 成功（约 1 分钟）；release 产物 `apps/android/app/build/outputs/apk/release/app-release-unsigned.apk`（7.1M，无 `keystore.properties`，未签名）。
+- **Mac 安装包**：`bash scripts/build-pkg.sh` 成功，重新生成 `build/Backseat.pkg`（960K），内含修复后的 `Backseat Mic` 驱动（构建产物与系统已安装驱动 SHA-256 一致：`af93b35d…`）；未重新安装系统包，当前系统驱动已是修复版。
+- **文档**：更新 `apps/android/README.md` 的「还没有做 / 待完善」为当前真实待办（通知/后台、平板、VoiceMode 发送、审批/收件箱 UI、签名等）。
+- **仍未验证**：通知内联动作、后台/息屏语音、平板横屏/宽屏、VoiceMode 发送按钮真实点击；release 未签名，暂不能直接安装。

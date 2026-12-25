@@ -81,12 +81,14 @@ adb shell getprop ro.build.version.release
 
 ## 还没有做 / 待完善
 
-- 第四波真机回归：平板双栏/旋转、极致语音模式、三/四指触控、灵敏度/触觉、通知深链、应用图标；以及此前待验收的拖拽/缩放/惯性、逐键、输入框写回、短语发送、麦克风测试
-- 离线收件箱语音识别的真机验收
-- 真正的后台/息屏说话真机验证、通知内联动作点击、快捷设置磁贴真机添加
-- 健壮的断线重连/长轮询、目标 App 切换/多指手势真机验证
-- iOS 视觉继续打磨：设置页 / 审批弹层 / 触控板仍是 Material 风格卡片，离 iOS 原版还有细节差异
-- Robolectric / Compose 仪器测试、平板矩阵、发布签名
+- 真机验收：通知内联动作真实点击（结束并发送 / 取消 / 打开 Backseat）、后台与息屏按住说话
+- 平板横屏 / 宽屏最新 UI（等连接平板后再做；手机不考虑横屏）
+- VoiceMode「发送 →」真实点击（会向 Mac 前台应用发送回车，暂未向当前 DSH 会话发测试消息）
+- 审批页 / 收件箱页 / Mac 输入框页的 iOS 风格细化
+- 发布签名：当前没有 `keystore.properties`，release 产物是 unsigned
+- 可选项：Compose / Robolectric 仪器测试、更多手势单测；触摸延迟暂不处理
+
+当前版本：**0.2.0**（versionCode 2）。触控板与语音逐帧诊断日志只在 debug 构建输出（`BackseatTrackpad` / `BackseatVoice`）；release 构建自动关闭。
 
 测试与冒烟：
 
