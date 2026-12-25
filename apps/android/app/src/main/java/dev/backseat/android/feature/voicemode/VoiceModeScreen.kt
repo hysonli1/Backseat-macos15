@@ -36,6 +36,19 @@ import dev.backseat.android.data.InputSocketProtocol
 import dev.backseat.android.data.InputSocketState
 import dev.backseat.android.data.VoiceModePaneOrder
 import dev.backseat.android.data.rememberAppSettings
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import dev.backseat.android.ui.theme.RightSlideDrawerHost
+import dev.backseat.android.feature.inbox.InboxPanel
+import dev.backseat.android.feature.inbox.rememberInboxStore
+import dev.backseat.android.feature.sync.EchoGuard
+import dev.backseat.android.feature.sync.MacInputSyncEngine
+import dev.backseat.android.feature.sync.MacInputSyncState
+import dev.backseat.android.feature.sync.TextFieldValueSnapshot
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import dev.backseat.android.feature.home.HomeKeysSection
 import dev.backseat.android.feature.home.SwapArrowsGlyph
 import dev.backseat.android.feature.home.UndoGlyph
@@ -221,25 +234,29 @@ fun VoiceModeScreen(
     val editorFocusRequester = remember { FocusRequester() }
 
     // 自由编辑状态（策略 A：编辑立刻暂停刷新；停手 0.8s / 收起键盘 / 保存 / 开麦 / 发送前自动写回 Mac）。
-    var macText by remember(host, port, token) { mutableStateOf<String?>("") }
-    var macInputReadable by remember(host, port, token) { mutableStateOf(true) }
+    val inboxStore = rememberInboxStore()
+    val inboxItems by inboxStore.items.collectAsStateWithLifecycle()
+    val pendingInboxCount = remember(inboxItems) { inboxItems.count { it.isPending } }
+    var showInboxOverlay by remember { mutableStateOf(false) }
+
+    var syncState by remember(host, port, token) { mutableStateOf(MacInputSyncState()) }
     var editorValue by remember(host, port, token) { mutableStateOf(TextFieldValue("")) }
     var editorTextLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    var isDirty by remember(host, port, token) { mutableStateOf(false) }
-    var saving by remember(host, port, token) { mutableStateOf(false) }
     var editorFocused by remember(host, port, token) { mutableStateOf(false) }
-    var editorError by remember(host, port, token) { mutableStateOf<String?>(null) }
-    var syncNote by remember(host, port, token) { mutableStateOf<String?>(null) }
     var cursorSyncTick by remember { mutableIntStateOf(0) }
-    var editVersion by remember { mutableIntStateOf(0) }
     val refreshTrigger = remember { Channel<Unit>(Channel.CONFLATED) }
+    val writeMutex = remember(host, port, token) { Mutex() }
     var wsPushActive by remember(host, port, token) { mutableStateOf(false) }
-    var suppressRemoteUntilMs by remember { mutableLongStateOf(0L) }
-    var optimisticCursorUntilMs by remember { mutableLongStateOf(0L) }
-    var localEmptyLineGuard by remember(host, port, token) { mutableStateOf<Pair<String, Int>?>(null) }
     var fastPollUntilMs by remember { mutableLongStateOf(0L) }
     var lastInteractionAtMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     var wasRecording by remember { mutableStateOf(false) }
+
+    val macInputReadable = syncState.readable
+    val macText: String? = if (syncState.readable) syncState.remoteText else null
+    val isDirty = syncState.isDirty
+    val saving = syncState.isSaving
+    val editorError = syncState.lastError
+    val syncNote = syncState.syncNote
 
     val latestHost by rememberUpdatedState(host)
     val latestPort by rememberUpdatedState(port)
@@ -250,58 +267,49 @@ fun VoiceModeScreen(
     val latestRecording by rememberUpdatedState(recording)
     val latestWsPushActive by rememberUpdatedState(wsPushActive)
 
-    fun updateEmptyLineGuard(value: TextFieldValue) {
-        val offset = value.selection.start.coerceIn(0, value.text.length)
-        localEmptyLineGuard = if (VoiceEditorOps.isOnEmptyLine(value.text, offset)) {
-            value.text to offset
-        } else {
-            null
+    fun TextFieldValue.toSnapshot(): TextFieldValueSnapshot =
+        TextFieldValueSnapshot(
+            text = text,
+            cursor = selection.start,
+            selectionEnd = selection.end,
+            hasComposition = composition != null,
+        )
+
+    fun applySyncState(next: MacInputSyncState) {
+        syncState = next
+        val prev = editorValue
+        val snap = next.localValue
+        val keepComp = prev.text == snap.text && prev.composition != null
+        val targetStart = snap.cursor.coerceIn(0, snap.text.length)
+        val targetEnd = snap.selectionEnd.coerceIn(0, snap.text.length)
+        if (prev.text != snap.text || prev.selection.start != targetStart || prev.selection.end != targetEnd) {
+            editorValue = TextFieldValue(
+                text = snap.text,
+                selection = TextRange(targetStart, targetEnd),
+                composition = if (keepComp) prev.composition else null,
+            )
         }
     }
 
-    fun applyRemoteInput(ok: Boolean, rawText: String, cursor: Int?, fromPush: Boolean) {
+    fun applyRemoteInput(ok: Boolean, rawText: String, cursor: Int?, wsRev: Long? = null, fromPush: Boolean) {
         if (fromPush) {
             wsPushActive = true
         }
-        macInputReadable = ok
-        if (!ok) {
-            macText = null
-            return
-        }
-        val normalized = if (rawText.isBlank()) "" else rawText
         val now = SystemClock.elapsedRealtime()
-        // 发送/清空后短暂防回弹：忽略还没来得及清空的旧非空快照，一旦确认空立刻放行。
-        if (now < suppressRemoteUntilMs && normalized.isNotEmpty()) {
-            return
-        }
-        if (normalized.isEmpty()) {
-            suppressRemoteUntilMs = 0L
+        val prevRemote = syncState.remoteText
+        val next = MacInputSyncEngine.onRemoteSnapshot(
+            state = syncState,
+            ok = ok,
+            rawText = rawText,
+            cursor = cursor,
+            wsRev = wsRev,
+            nowMs = now,
+        )
+        applySyncState(next)
+        if (ok && next.remoteText.isEmpty() && prevRemote != next.remoteText) {
             latestOnObservedEmpty()
-        }
-        macText = normalized
-        if (!latestIsDirty && !latestSaving) {
-            val prevCursor = editorValue.selection.start
-            if (editorValue.text != normalized || (cursor != null && cursor > 0)) {
-                localEmptyLineGuard = null
-            }
-            val keepOptimistic = now < optimisticCursorUntilMs && editorValue.text == normalized
-            val suspiciousZeroOnEmptyLine = cursor == 0 &&
-                editorValue.text == normalized &&
-                prevCursor > 0 &&
-                VoiceEditorOps.isOnEmptyLine(normalized, prevCursor) &&
-                localEmptyLineGuard == (normalized to prevCursor)
-            val targetCursor = when {
-                keepOptimistic || suspiciousZeroOnEmptyLine -> prevCursor.coerceIn(0, normalized.length)
-                cursor != null -> cursor.coerceIn(0, normalized.length)
-                editorValue.text == normalized -> prevCursor.coerceIn(0, normalized.length)
-                else -> normalized.length
-            }
-            if (editorValue.text != normalized || editorValue.selection.start != targetCursor) {
-                editorValue = TextFieldValue(
-                    text = normalized,
-                    selection = TextRange(targetCursor),
-                )
-            }
+        } else if (ok && next.remoteText.isEmpty() && next.echoGuard == null) {
+            latestOnObservedEmpty()
         }
     }
 
@@ -311,7 +319,7 @@ fun VoiceModeScreen(
             InputSocketClient(host, port, token) { raw ->
                 val push = InputSocketProtocol.parseInputPush(raw) ?: return@InputSocketClient
                 scope.launch {
-                    applyRemoteInput(ok = push.ok, rawText = push.text, cursor = push.cursor, fromPush = true)
+                    applyRemoteInput(ok = push.ok, rawText = push.text, cursor = push.cursor, wsRev = push.rev, fromPush = true)
                 }
             }
         } else {
@@ -352,56 +360,85 @@ fun VoiceModeScreen(
     fun scheduleConfirmRefresh(delayMs: Long) {
         scope.launch {
             delay(delayMs)
-            if (!isDirty && !saving) {
+            if (!latestIsDirty && !latestSaving) {
                 refreshTrigger.trySend(Unit)
             }
         }
     }
 
-    suspend fun saveEditorToMac(submit: Boolean = false, sendKeyOverride: String? = null): Boolean {
+    suspend fun saveEditorToMac(
+        submit: Boolean = false,
+        sendKeyOverride: String? = null,
+        force: Boolean = false,
+    ): Boolean {
         val client = api ?: return false
-        if (!connected || latestToken.isBlank() || saving) return false
-        val textToWrite = editorValue.text
-        val cursorOffset = editorValue.selection.start.coerceIn(0, textToWrite.length)
-        val now = SystemClock.elapsedRealtime()
-        saving = true
-        editorError = null
-        return try {
-            client.setInput(
-                host = latestHost,
-                port = latestPort,
-                token = latestToken,
-                text = textToWrite,
-                submit = submit,
-                sendKey = sendKeyOverride ?: appSettings.state.value.sendShortcut.key,
-                cursor = if (submit) null else cursorOffset,
-            )
-            if (submit) {
-                editorValue = TextFieldValue("")
-                macText = ""
-                isDirty = false
-                syncNote = "已发送"
-                suppressRemoteUntilMs = now + 600L
-                fastPollUntilMs = now + 2_500L
-                latestOnObservedEmpty()
-                scheduleConfirmRefresh(650L)
-            } else {
-                macText = textToWrite
-                isDirty = false
-                syncNote = if (wsPushActive && socketState.isConnected) "✓ 实时同步" else "✓ 已同步"
-                fastPollUntilMs = now + 1_500L
-                if (!wsPushActive) {
-                    scheduleConfirmRefresh(250L)
+        if (!connected || latestToken.isBlank()) return false
+        return writeMutex.withLock {
+            var currentSubmit = submit
+            var currentForce = force
+            var allOk = true
+            while (connected && latestToken.isNotBlank()) {
+                val now = SystemClock.elapsedRealtime()
+                val (nextState, cmd) = MacInputSyncEngine.beginWrite(
+                    state = syncState,
+                    submit = currentSubmit,
+                    force = currentForce,
+                    nowMs = now,
+                )
+                syncState = nextState
+                if (cmd == null) break
+                var followUp = false
+                try {
+                    val result = client.setInput(
+                        host = latestHost,
+                        port = latestPort,
+                        token = latestToken,
+                        text = cmd.text,
+                        submit = cmd.submit,
+                        sendKey = sendKeyOverride ?: appSettings.state.value.sendShortcut.key,
+                        cursor = if (cmd.submit) null else cmd.cursor,
+                        baseText = cmd.baseText,
+                        force = cmd.force,
+                    )
+                    val (afterState, needFollowUp) = MacInputSyncEngine.onWriteResult(
+                        state = syncState,
+                        cmd = cmd,
+                        result = result,
+                        nowMs = SystemClock.elapsedRealtime(),
+                    )
+                    applySyncState(afterState)
+                    if (result.conflict || !result.applied) {
+                        allOk = false
+                        followUp = false
+                    } else if (cmd.submit) {
+                        fastPollUntilMs = SystemClock.elapsedRealtime() + 2_500L
+                        latestOnObservedEmpty()
+                        scheduleConfirmRefresh(650L)
+                        followUp = needFollowUp
+                    } else {
+                        fastPollUntilMs = SystemClock.elapsedRealtime() + 1_500L
+                        if (!wsPushActive) {
+                            scheduleConfirmRefresh(250L)
+                        }
+                        followUp = needFollowUp
+                    }
+                } catch (e: CancellationException) {
+                    syncState = MacInputSyncEngine.onWriteException(syncState, cmd, "已取消")
+                    throw e
+                } catch (e: Exception) {
+                    syncState = MacInputSyncEngine.onWriteException(
+                        syncState,
+                        cmd,
+                        e.message?.takeIf { it.isNotBlank() } ?: "网络错误",
+                    )
+                    allOk = false
+                    followUp = false
                 }
+                if (!followUp) break
+                currentSubmit = false
+                currentForce = false
             }
-            true
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            editorError = "保存失败：${e.message?.takeIf { it.isNotBlank() } ?: "网络错误"}"
-            false
-        } finally {
-            saving = false
+            allOk
         }
     }
 
@@ -410,7 +447,7 @@ fun VoiceModeScreen(
         if (!connected || latestToken.isBlank()) return
         try {
             val r = client.input(latestHost, latestPort, latestToken)
-            applyRemoteInput(ok = r.ok, rawText = r.text, cursor = r.cursor, fromPush = false)
+            applyRemoteInput(ok = r.ok, rawText = r.text, cursor = r.cursor, wsRev = null, fromPush = false)
         } catch (_: Exception) {
             // 请求失败不算「读不出来」，保留上一次读到的内容。
         }
@@ -452,11 +489,11 @@ fun VoiceModeScreen(
         }
     }
 
-    // 策略 A：停手 0.8s 自动保存（仅在内容确实改动过时触发）。
-    LaunchedEffect(isDirty, editVersion, connected) {
-        if (!isDirty || !connected) return@LaunchedEffect
+    // 策略 A：停手 0.8s 自动保存（仅在有改动、无 IME 组字、无冲突、无在途写、无未处理错误时触发）。
+    LaunchedEffect(syncState.shouldAutoSave, syncState.localRevision, connected) {
+        if (!syncState.shouldAutoSave || !connected) return@LaunchedEffect
         delay(800L)
-        if (isDirty && !saving) {
+        if (syncState.shouldAutoSave) {
             saveEditorToMac(submit = false)
         }
     }
@@ -475,10 +512,10 @@ fun VoiceModeScreen(
                 offset = offset,
                 length = editorValue.text.length,
             )
-            syncNote = "光标已同步 ($offset)"
+            syncState = syncState.copy(syncNote = "光标已同步 ($offset)")
         } catch (e: ApiException) {
             if (e.statusCode == 404) {
-                syncNote = "旧版 Mac 暂不支持点选定位光标"
+                syncState = syncState.copy(syncNote = "旧版 Mac 暂不支持点选定位光标")
             }
         } catch (_: Exception) {
         }
@@ -504,115 +541,105 @@ fun VoiceModeScreen(
         lastInteractionAtMs = now
         fastPollUntilMs = now + 2_000L
 
-        if (!isDirty) {
-            // 无本地未保存改动：直接把真实按键经 WS（<5ms）发往 Mac，并同步更新本地可见光标，避免 404 假移动。
+        if (!isDirty && !saving) {
+            // 无本地未保存改动：直接把真实按键经 WS（<5ms）发往 Mac，并同步更新本地可见光标。
             when (kind) {
                 KeyKind.LEFT -> {
                     kind.key?.let { sendFastKey(it, focus = true) }
                     if (macInputReadable) {
-                        editorValue = VoiceEditorOps.moveLeft(editorValue)
-                        updateEmptyLineGuard(editorValue)
-                        optimisticCursorUntilMs = now + 220L
+                        val nextVal = VoiceEditorOps.moveLeft(editorValue)
+                        applySyncState(MacInputSyncEngine.onLocalOptimisticKey(syncState, nextVal.toSnapshot(), updateText = false, nowMs = now))
                     }
                     return@intercept true
                 }
                 KeyKind.RIGHT -> {
                     kind.key?.let { sendFastKey(it, focus = true) }
                     if (macInputReadable) {
-                        editorValue = VoiceEditorOps.moveRight(editorValue)
-                        updateEmptyLineGuard(editorValue)
-                        optimisticCursorUntilMs = now + 220L
+                        val nextVal = VoiceEditorOps.moveRight(editorValue)
+                        applySyncState(MacInputSyncEngine.onLocalOptimisticKey(syncState, nextVal.toSnapshot(), updateText = false, nowMs = now))
                     }
                     return@intercept true
                 }
                 KeyKind.UP -> {
                     kind.key?.let { sendFastKey(it, focus = true) }
                     if (macInputReadable) {
-                        editorValue = VoiceEditorOps.moveVerticallyVisual(editorValue, editorTextLayout, down = false)
-                        updateEmptyLineGuard(editorValue)
-                        optimisticCursorUntilMs = now + 220L
+                        val nextVal = VoiceEditorOps.moveVerticallyVisual(editorValue, editorTextLayout, down = false)
+                        applySyncState(MacInputSyncEngine.onLocalOptimisticKey(syncState, nextVal.toSnapshot(), updateText = false, nowMs = now))
                     }
                     return@intercept true
                 }
                 KeyKind.DOWN -> {
                     kind.key?.let { sendFastKey(it, focus = true) }
                     if (macInputReadable) {
-                        editorValue = VoiceEditorOps.moveVerticallyVisual(editorValue, editorTextLayout, down = true)
-                        updateEmptyLineGuard(editorValue)
-                        optimisticCursorUntilMs = now + 220L
+                        val nextVal = VoiceEditorOps.moveVerticallyVisual(editorValue, editorTextLayout, down = true)
+                        applySyncState(MacInputSyncEngine.onLocalOptimisticKey(syncState, nextVal.toSnapshot(), updateText = false, nowMs = now))
                     }
                     return@intercept true
                 }
                 KeyKind.BACKSPACE -> {
                     kind.key?.let { sendFastKey(it, focus = true) }
                     if (macInputReadable) {
-                        editorValue = VoiceEditorOps.backspace(editorValue)
-                        updateEmptyLineGuard(editorValue)
-                        macText = editorValue.text
-                        optimisticCursorUntilMs = now + 250L
-                        suppressRemoteUntilMs = now + 180L
+                        val nextVal = VoiceEditorOps.backspace(editorValue)
+                        applySyncState(MacInputSyncEngine.onLocalOptimisticKey(syncState, nextVal.toSnapshot(), updateText = true, nowMs = now))
                     }
                     return@intercept true
                 }
                 KeyKind.DELETE -> {
                     kind.key?.let { sendFastKey(it, focus = true) }
                     if (macInputReadable) {
-                        editorValue = VoiceEditorOps.forwardDelete(editorValue)
-                        updateEmptyLineGuard(editorValue)
-                        macText = editorValue.text
-                        optimisticCursorUntilMs = now + 250L
-                        suppressRemoteUntilMs = now + 180L
+                        val nextVal = VoiceEditorOps.forwardDelete(editorValue)
+                        applySyncState(MacInputSyncEngine.onLocalOptimisticKey(syncState, nextVal.toSnapshot(), updateText = true, nowMs = now))
                     }
                     return@intercept true
                 }
                 KeyKind.SHIFT_ENTER -> {
                     kind.key?.let { sendFastKey(it, focus = true) }
                     if (macInputReadable) {
-                        editorValue = VoiceEditorOps.insertText(editorValue, "\n")
-                        updateEmptyLineGuard(editorValue)
-                        macText = editorValue.text
-                        optimisticCursorUntilMs = now + 250L
-                        suppressRemoteUntilMs = now + 180L
+                        val nextVal = VoiceEditorOps.insertText(editorValue, "\n")
+                        applySyncState(MacInputSyncEngine.onLocalOptimisticKey(syncState, nextVal.toSnapshot(), updateText = true, nowMs = now))
                     }
                     return@intercept true
                 }
                 KeyKind.COMMA -> {
                     sendFastText("，")
                     if (macInputReadable) {
-                        editorValue = VoiceEditorOps.insertText(editorValue, "，")
-                        macText = editorValue.text
-                        optimisticCursorUntilMs = now + 250L
-                        suppressRemoteUntilMs = now + 180L
+                        val nextVal = VoiceEditorOps.insertText(editorValue, "，")
+                        applySyncState(MacInputSyncEngine.onLocalOptimisticKey(syncState, nextVal.toSnapshot(), updateText = true, nowMs = now))
                     }
                     return@intercept true
                 }
                 KeyKind.PERIOD -> {
                     sendFastText("。")
                     if (macInputReadable) {
-                        editorValue = VoiceEditorOps.insertText(editorValue, "。")
-                        macText = editorValue.text
-                        optimisticCursorUntilMs = now + 250L
-                        suppressRemoteUntilMs = now + 180L
+                        val nextVal = VoiceEditorOps.insertText(editorValue, "。")
+                        applySyncState(MacInputSyncEngine.onLocalOptimisticKey(syncState, nextVal.toSnapshot(), updateText = true, nowMs = now))
                     }
                     return@intercept true
                 }
                 KeyKind.SPACE -> {
                     kind.key?.let { sendFastKey(it, focus = true) }
                     if (macInputReadable) {
-                        editorValue = VoiceEditorOps.insertText(editorValue, " ")
-                        macText = editorValue.text
-                        optimisticCursorUntilMs = now + 250L
-                        suppressRemoteUntilMs = now + 180L
+                        val nextVal = VoiceEditorOps.insertText(editorValue, " ")
+                        applySyncState(MacInputSyncEngine.onLocalOptimisticKey(syncState, nextVal.toSnapshot(), updateText = true, nowMs = now))
                     }
                     return@intercept true
                 }
                 KeyKind.ENTER, KeyKind.CMD_ENTER -> {
+                    val prevRemote = syncState.remoteText
                     kind.key?.let(onSendKey)
-                    editorValue = TextFieldValue("")
-                    localEmptyLineGuard = null
-                    macText = ""
-                    syncNote = "已发送"
-                    suppressRemoteUntilMs = now + 550L
+                    applySyncState(
+                        syncState.copy(
+                            remoteText = "",
+                            remoteCursor = 0,
+                            baseText = "",
+                            localValue = TextFieldValueSnapshot.Empty,
+                            conflict = null,
+                            echoGuard = EchoGuard(expectedText = "", previousText = prevRemote, untilMs = now + 900L),
+                            localEmptyLineGuard = null,
+                            lastError = null,
+                            syncNote = "已发送",
+                        ),
+                    )
                     fastPollUntilMs = now + 2_500L
                     latestOnObservedEmpty()
                     scheduleConfirmRefresh(600L)
@@ -630,68 +657,56 @@ fun VoiceModeScreen(
             }
         }
 
-        // 本地有未保存打字草稿（isDirty == true）：先在本地编辑/移光标，按提交/控制键时先 flush 再发键。
+        // 本地有未保存打字草稿或在途保存：先在本地编辑/移光标，按提交/控制键时先 flush 再发键。
         when (kind) {
             KeyKind.LEFT -> {
-                editorValue = VoiceEditorOps.moveLeft(editorValue)
+                val nextVal = VoiceEditorOps.moveLeft(editorValue)
+                applySyncState(MacInputSyncEngine.onLocalValueChange(syncState, nextVal.toSnapshot(), now))
                 true
             }
             KeyKind.RIGHT -> {
-                editorValue = VoiceEditorOps.moveRight(editorValue)
+                val nextVal = VoiceEditorOps.moveRight(editorValue)
+                applySyncState(MacInputSyncEngine.onLocalValueChange(syncState, nextVal.toSnapshot(), now))
                 true
             }
             KeyKind.UP -> {
-                editorValue = VoiceEditorOps.moveVerticallyVisual(editorValue, editorTextLayout, down = false)
+                val nextVal = VoiceEditorOps.moveVerticallyVisual(editorValue, editorTextLayout, down = false)
+                applySyncState(MacInputSyncEngine.onLocalValueChange(syncState, nextVal.toSnapshot(), now))
                 true
             }
             KeyKind.DOWN -> {
-                editorValue = VoiceEditorOps.moveVerticallyVisual(editorValue, editorTextLayout, down = true)
+                val nextVal = VoiceEditorOps.moveVerticallyVisual(editorValue, editorTextLayout, down = true)
+                applySyncState(MacInputSyncEngine.onLocalValueChange(syncState, nextVal.toSnapshot(), now))
                 true
             }
             KeyKind.BACKSPACE -> {
-                val next = VoiceEditorOps.backspace(editorValue)
-                if (next.text != editorValue.text) {
-                    editorValue = next
-                    editVersion++
-                    syncNote = null
-                } else {
-                    editorValue = next
-                }
+                val nextVal = VoiceEditorOps.backspace(editorValue)
+                applySyncState(MacInputSyncEngine.onLocalValueChange(syncState, nextVal.toSnapshot(), now))
                 true
             }
             KeyKind.DELETE -> {
-                val next = VoiceEditorOps.forwardDelete(editorValue)
-                if (next.text != editorValue.text) {
-                    editorValue = next
-                    editVersion++
-                    syncNote = null
-                } else {
-                    editorValue = next
-                }
+                val nextVal = VoiceEditorOps.forwardDelete(editorValue)
+                applySyncState(MacInputSyncEngine.onLocalValueChange(syncState, nextVal.toSnapshot(), now))
                 true
             }
             KeyKind.SHIFT_ENTER -> {
-                editorValue = VoiceEditorOps.insertText(editorValue, "\n")
-                editVersion++
-                syncNote = null
+                val nextVal = VoiceEditorOps.insertText(editorValue, "\n")
+                applySyncState(MacInputSyncEngine.onLocalValueChange(syncState, nextVal.toSnapshot(), now))
                 true
             }
             KeyKind.COMMA -> {
-                editorValue = VoiceEditorOps.insertText(editorValue, "，")
-                editVersion++
-                syncNote = null
+                val nextVal = VoiceEditorOps.insertText(editorValue, "，")
+                applySyncState(MacInputSyncEngine.onLocalValueChange(syncState, nextVal.toSnapshot(), now))
                 true
             }
             KeyKind.PERIOD -> {
-                editorValue = VoiceEditorOps.insertText(editorValue, "。")
-                editVersion++
-                syncNote = null
+                val nextVal = VoiceEditorOps.insertText(editorValue, "。")
+                applySyncState(MacInputSyncEngine.onLocalValueChange(syncState, nextVal.toSnapshot(), now))
                 true
             }
             KeyKind.SPACE -> {
-                editorValue = VoiceEditorOps.insertText(editorValue, " ")
-                editVersion++
-                syncNote = null
+                val nextVal = VoiceEditorOps.insertText(editorValue, " ")
+                applySyncState(MacInputSyncEngine.onLocalValueChange(syncState, nextVal.toSnapshot(), now))
                 true
             }
             KeyKind.ENTER, KeyKind.CMD_ENTER -> {
@@ -702,12 +717,13 @@ fun VoiceModeScreen(
             }
             else -> {
                 scope.launch {
-                    saveEditorToMac(submit = false)
-                    val key = kind.key
-                    if (key != null) {
-                        sendFastKey(key, focus = true)
-                    } else {
-                        kind.text?.let(::sendFastText)
+                    if (saveEditorToMac(submit = false)) {
+                        val key = kind.key
+                        if (key != null) {
+                            sendFastKey(key, focus = true)
+                        } else {
+                            kind.text?.let(::sendFastText)
+                        }
                     }
                 }
                 true
@@ -767,24 +783,14 @@ fun VoiceModeScreen(
             val textChanged = next.text != editorValue.text
             val selChanged = next.selection != editorValue.selection
             editorValue = next
-            if (textChanged) {
-                isDirty = true
-                editVersion++
-                syncNote = null
-                localEmptyLineGuard = null
-            } else if (selChanged && !isDirty) {
-                optimisticCursorUntilMs = now + 500L
-                updateEmptyLineGuard(next)
+            syncState = MacInputSyncEngine.onLocalValueChange(syncState, next.toSnapshot(), now)
+            if (!textChanged && selChanged && !syncState.isDirty) {
                 cursorSyncTick++
             }
         }
         val handleEditorRefresh: () -> Unit = {
-            isDirty = false
-            localEmptyLineGuard = null
-            syncNote = null
-            editorError = null
-            suppressRemoteUntilMs = 0L
             lastInteractionAtMs = SystemClock.elapsedRealtime()
+            applySyncState(MacInputSyncEngine.onManualRefreshAccepted(syncState))
             scope.launch { refreshInputOnce() }
         }
         val handleEditorDismissKeyboard: () -> Unit = {
@@ -795,46 +801,64 @@ fun VoiceModeScreen(
             }
         }
         val handleStartTalkWithCursorSync: () -> Unit = {
-            if (isDirty) {
-                scope.launch { saveEditorToMac(submit = false) }
-            } else if (macInputReadable &&
-                editorValue.selection.start < editorValue.text.length
-            ) {
-                val client = api
-                if (client != null && connected && latestToken.isNotBlank()) {
-                    val offset = editorValue.selection.start
-                    val len = editorValue.text.length
-                    scope.launch {
-                        runCatching {
-                            client.setInputCursor(latestHost, latestPort, latestToken, offset, len)
+            if (isDirty || saving) {
+                scope.launch {
+                    val ok = saveEditorToMac(submit = false)
+                    if (ok && gesture.pressed && !recording) {
+                        onStartTalk()
+                    }
+                }
+            } else {
+                if (macInputReadable && editorValue.selection.start < editorValue.text.length) {
+                    val client = api
+                    if (client != null && connected && latestToken.isNotBlank()) {
+                        val offset = editorValue.selection.start
+                        val len = editorValue.text.length
+                        scope.launch {
+                            runCatching {
+                                client.setInputCursor(latestHost, latestPort, latestToken, offset, len)
+                            }
                         }
                     }
                 }
+                onStartTalk()
             }
-            onStartTalk()
         }
         val handleUndoRoundAction: () -> Unit = {
             val now = SystemClock.elapsedRealtime()
             lastInteractionAtMs = now
             fastPollUntilMs = now + 2_000L
-            suppressRemoteUntilMs = now + 250L
             onUndoRound()
-            isDirty = false
-            localEmptyLineGuard = null
-            syncNote = null
+            syncState = syncState.copy(
+                conflict = null,
+                pendingWrite = false,
+                echoGuard = null,
+                lastError = null,
+                syncNote = null,
+                localEmptyLineGuard = null,
+            )
             scheduleConfirmRefresh(350L)
         }
         val handleClearInputAction: () -> Unit = {
             val now = SystemClock.elapsedRealtime()
+            val prevRemote = syncState.remoteText
             lastInteractionAtMs = now
             fastPollUntilMs = now + 2_000L
-            suppressRemoteUntilMs = now + 400L
             onClearInput()
-            editorValue = TextFieldValue("")
-            localEmptyLineGuard = null
-            macText = ""
-            isDirty = false
-            syncNote = "已清空"
+            applySyncState(
+                syncState.copy(
+                    remoteText = "",
+                    remoteCursor = 0,
+                    baseText = "",
+                    localValue = TextFieldValueSnapshot.Empty,
+                    conflict = null,
+                    pendingWrite = false,
+                    echoGuard = EchoGuard(expectedText = "", previousText = prevRemote, untilMs = now + 900L),
+                    localEmptyLineGuard = null,
+                    lastError = null,
+                    syncNote = "已清空",
+                ),
+            )
             latestOnObservedEmpty()
             scheduleConfirmRefresh(450L)
         }
@@ -842,16 +866,25 @@ fun VoiceModeScreen(
             val now = SystemClock.elapsedRealtime()
             lastInteractionAtMs = now
             fastPollUntilMs = now + 2_500L
-            if (isDirty) {
+            if (isDirty || saving) {
                 scope.launch { saveEditorToMac(submit = true) }
             } else {
+                val prevRemote = syncState.remoteText
                 onSendInput()
-                editorValue = TextFieldValue("")
-                localEmptyLineGuard = null
-                macText = ""
-                isDirty = false
-                syncNote = "已发送"
-                suppressRemoteUntilMs = now + 550L
+                applySyncState(
+                    syncState.copy(
+                        remoteText = "",
+                        remoteCursor = 0,
+                        baseText = "",
+                        localValue = TextFieldValueSnapshot.Empty,
+                        conflict = null,
+                        pendingWrite = false,
+                        echoGuard = EchoGuard(expectedText = "", previousText = prevRemote, untilMs = now + 900L),
+                        localEmptyLineGuard = null,
+                        lastError = null,
+                        syncNote = "已发送",
+                    ),
+                )
                 latestOnObservedEmpty()
                 scheduleConfirmRefresh(600L)
             }
@@ -875,6 +908,8 @@ fun VoiceModeScreen(
                     onExit = onExit,
                     onSetRemote = onSetRemote,
                     wide = true,
+                    inboxCount = pendingInboxCount,
+                    onOpenInbox = { showInboxOverlay = true },
                 )
                 Spacer(Modifier.height(12.dp))
                 Row(
@@ -904,6 +939,12 @@ fun VoiceModeScreen(
                                     isFocused = editorFocused,
                                     error = editorError ?: error,
                                     syncNote = syncNote,
+                                    conflictRemoteText = syncState.conflict?.remoteText,
+                                    onUseRemote = { applySyncState(MacInputSyncEngine.resolveUseRemote(syncState)) },
+                                    onForceLocal = {
+                                        syncState = MacInputSyncEngine.resolveForceLocal(syncState)
+                                        scope.launch { saveEditorToMac(submit = false, force = true) }
+                                    },
                                     onFocusChange = { editorFocused = it },
                                     onRefresh = handleEditorRefresh,
                                     onSaveNow = {
@@ -915,6 +956,7 @@ fun VoiceModeScreen(
                                     realtimePush = wsPushActive && socketState.isConnected,
                                     busyBadge = editorBusyBadge,
                                     onTextLayoutResult = { editorTextLayout = it },
+                                    syncNoteIsError = editorError != null,
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }
@@ -1031,6 +1073,8 @@ fun VoiceModeScreen(
                     onExit = onExit,
                     onSetRemote = onSetRemote,
                     wide = false,
+                    inboxCount = pendingInboxCount,
+                    onOpenInbox = { showInboxOverlay = true },
                 )
                 Spacer(Modifier.height(10.dp))
                 VoiceEditableInputCard(
@@ -1044,6 +1088,12 @@ fun VoiceModeScreen(
                     isFocused = editorFocused,
                     error = editorError ?: error,
                     syncNote = syncNote,
+                    conflictRemoteText = syncState.conflict?.remoteText,
+                    onUseRemote = { applySyncState(MacInputSyncEngine.resolveUseRemote(syncState)) },
+                    onForceLocal = {
+                        syncState = MacInputSyncEngine.resolveForceLocal(syncState)
+                        scope.launch { saveEditorToMac(submit = false, force = true) }
+                    },
                     onFocusChange = { editorFocused = it },
                     onRefresh = handleEditorRefresh,
                     onSaveNow = {
@@ -1055,6 +1105,7 @@ fun VoiceModeScreen(
                     realtimePush = wsPushActive && socketState.isConnected,
                     busyBadge = editorBusyBadge,
                     onTextLayoutResult = { editorTextLayout = it },
+                    syncNoteIsError = editorError != null,
                     compact = !tabletPortrait,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1107,6 +1158,166 @@ fun VoiceModeScreen(
                 }
             }
         }
+        }
+
+        val isTabletVoice = wide || tabletPortrait
+        val safeInboxApi = api ?: remember { BackseatApi() }
+        if (isTabletVoice) {
+            RightSlideDrawerHost(
+                visible = showInboxOverlay,
+                maxDrawerWidth = 480.dp,
+                onDismiss = { showInboxOverlay = false },
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "灵感收件箱",
+                            color = colors.text,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Surface(
+                            onClick = { showInboxOverlay = false },
+                            shape = CircleShape,
+                            color = colors.card,
+                            contentColor = colors.textSoft,
+                            border = BorderStroke(1.dp, colors.line),
+                            modifier = Modifier
+                                .size(34.dp)
+                                .semantics {
+                                    contentDescription = "关闭"
+                                    role = Role.Button
+                                },
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                XGlyph(color = colors.textSoft, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(colors.line.copy(alpha = 0.6f)),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    ) {
+                        InboxPanel(
+                            api = safeInboxApi,
+                            host = host,
+                            port = port,
+                            token = token,
+                            connected = connected,
+                            showTitle = false,
+                            quickDraftText = editorValue.text.takeIf { it.isNotBlank() },
+                            onSaveQuickDraft = {
+                                val text = editorValue.text.trim()
+                                if (text.isNotEmpty()) {
+                                    inboxStore.add(text)
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+            }
+        } else if (showInboxOverlay) {
+            PhoneInboxBottomSheet(
+                maxHeight = this@BoxWithConstraints.maxHeight * 0.86f,
+                api = safeInboxApi,
+                host = host,
+                port = port,
+                token = token,
+                connected = connected,
+                quickDraftText = editorValue.text.takeIf { it.isNotBlank() },
+                onSaveQuickDraft = {
+                    val text = editorValue.text.trim()
+                    if (text.isNotEmpty()) {
+                        inboxStore.add(text)
+                    }
+                },
+                onDismiss = { showInboxOverlay = false },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PhoneInboxBottomSheet(
+    maxHeight: androidx.compose.ui.unit.Dp,
+    api: BackseatApi,
+    host: String,
+    port: Int,
+    token: String,
+    connected: Boolean,
+    quickDraftText: String?,
+    onSaveQuickDraft: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = MaterialTheme.backseatColors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.bg,
+        contentColor = colors.text,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = maxHeight)
+                .navigationBarsPadding()
+                .imePadding(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "灵感收件箱",
+                    color = colors.text,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = onDismiss,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    modifier = Modifier.height(34.dp),
+                ) {
+                    Text("完成", color = colors.accent, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(colors.line.copy(alpha = 0.6f)),
+            )
+            InboxPanel(
+                api = api,
+                host = host,
+                port = port,
+                token = token,
+                connected = connected,
+                showTitle = false,
+                quickDraftText = quickDraftText,
+                onSaveQuickDraft = onSaveQuickDraft,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }
@@ -1298,6 +1509,8 @@ private fun VoiceHeader(
     onExit: () -> Unit,
     onSetRemote: ((Boolean) -> Unit)?,
     wide: Boolean,
+    inboxCount: Int = 0,
+    onOpenInbox: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.backseatColors
@@ -1306,7 +1519,7 @@ private fun VoiceHeader(
             .fillMaxWidth()
             .heightIn(min = 44.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (wide) 10.dp else 6.dp),
     ) {
         if (wide) {
             Row(
@@ -1367,6 +1580,27 @@ private fun VoiceHeader(
                 }
             }
             Spacer(Modifier.weight(1f))
+            if (onOpenInbox != null) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(colors.card)
+                        .border(1.dp, if (inboxCount > 0) colors.accent.copy(alpha = 0.45f) else colors.line, CircleShape)
+                        .clickable(role = Role.Button, onClickLabel = "打开灵感收件箱", onClick = onOpenInbox)
+                        .heightIn(min = 38.dp)
+                        .padding(horizontal = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        text = if (inboxCount > 0) "灵感 $inboxCount" else "灵感",
+                        color = if (inboxCount > 0) colors.accent else colors.text,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
             Row(
                 modifier = Modifier
                     .clip(CircleShape)
@@ -1447,6 +1681,26 @@ private fun VoiceHeader(
                     )
                 }
             }
+            if (onOpenInbox != null) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(colors.card)
+                        .border(1.dp, if (inboxCount > 0) colors.accent.copy(alpha = 0.45f) else colors.line, CircleShape)
+                        .clickable(role = Role.Button, onClickLabel = "打开灵感收件箱", onClick = onOpenInbox)
+                        .heightIn(min = 36.dp)
+                        .padding(horizontal = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (inboxCount > 0) "灵感$inboxCount" else "灵感",
+                        color = if (inboxCount > 0) colors.accent else colors.text,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
             Row(
                 modifier = Modifier
                     .clip(CircleShape)
@@ -1469,7 +1723,7 @@ private fun VoiceHeader(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 118.dp),
+                    modifier = Modifier.widthIn(max = 96.dp),
                 )
             }
         }

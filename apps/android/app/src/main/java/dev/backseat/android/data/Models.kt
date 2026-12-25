@@ -53,6 +53,18 @@ data class InputState(
     val cursor: Int? = null,
 )
 
+data class InputWriteResult(
+    val ok: Boolean = true,
+    val applied: Boolean = true,
+    val conflict: Boolean = false,
+    val verified: Boolean = false,
+    val readable: Boolean = false,
+    val text: String = "",
+    val cursor: Int? = null,
+    val error: String? = null,
+    val note: String = "",
+)
+
 data class PairResult(
     val token: String,
     val hosts: List<String> = emptyList(),

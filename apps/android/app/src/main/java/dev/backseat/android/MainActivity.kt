@@ -798,15 +798,30 @@ private fun MainScreen(
                     Spacer(Modifier.height(24.dp))
                 }
             }
-            CompactHomePage.TRACKPAD -> CompactSubpage(title = "触控板", onBack = backHome) {
-                Box(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            CompactHomePage.TRACKPAD -> {
+                val label = if (state.connected) {
+                    "Mac · ${state.frontApp.ifBlank { "—" }}"
+                } else {
+                    "连接中…"
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.backseatColors.bg)
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(10.dp),
+                ) {
                     TrackpadScreen(
                         api = vm.api,
                         host = state.host,
                         port = port,
                         token = state.token,
                         modifier = Modifier.fillMaxSize(),
+                        embedded = false,
                         showHeader = false,
+                        connectionLabel = label,
+                        onExitFullscreen = backHome,
                     )
                 }
             }

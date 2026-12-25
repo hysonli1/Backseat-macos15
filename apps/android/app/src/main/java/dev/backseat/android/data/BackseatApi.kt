@@ -211,16 +211,25 @@ class BackseatApi(
         submit: Boolean = false,
         sendKey: String = "enter",
         cursor: Int? = null,
-    ) {
+        baseText: String? = null,
+        force: Boolean = false,
+    ): InputWriteResult {
         val body = JSONObject().put("text", text).put("submit", submit).put("sendKey", sendKey)
         if (cursor != null && cursor >= 0) {
             body.put("cursor", cursor)
         }
-        postJson(
+        if (baseText != null) {
+            body.put("baseText", baseText)
+        }
+        if (force) {
+            body.put("force", true)
+        }
+        val json = postJson(
             host, port, "/api/input", token,
             body,
             8,
         )
+        return parseInputWriteResult(json)
     }
 
     /** 仅移动 Mac 当前输入框光标（增量接口；旧版 Mac 返回 404 时由调用方静默忽略）。 */
@@ -356,5 +365,31 @@ class BackseatApi(
     companion object {
         private val JSON_MEDIA_TYPE = "application/json".toMediaType()
         private val OCTET_MEDIA_TYPE = "application/octet-stream".toMediaType()
+
+        internal fun parseInputWriteResult(json: JSONObject): InputWriteResult {
+            val rawCursor = if (json.has("cursor") && !json.isNull("cursor")) json.optInt("cursor", -1) else -1
+            // 旧版 Mac 只返回 {"ok": true}，无 applied 字段时按已应用处理（100% 向后兼容）。
+            val hasApplied = json.has("applied") && !json.isNull("applied")
+            val applied = if (hasApplied) json.optBoolean("applied", true) else true
+            val conflict = json.optBoolean("conflict", false)
+            val verified = json.optBoolean("verified", false)
+            val readable = json.optBoolean("readable", false)
+            val error = if (json.has("error") && !json.isNull("error")) {
+                json.optString("error").takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+            return InputWriteResult(
+                ok = json.optBoolean("ok", true),
+                applied = applied,
+                conflict = conflict,
+                verified = verified,
+                readable = readable,
+                text = if (json.has("text") && !json.isNull("text")) json.optString("text") else "",
+                cursor = if (rawCursor >= 0) rawCursor else null,
+                error = error,
+                note = if (json.has("note") && !json.isNull("note")) json.optString("note") else "",
+            )
+        }
     }
 }

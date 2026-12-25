@@ -1,11 +1,19 @@
 package dev.backseat.android.feature.inbox
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -24,9 +33,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,50 +52,42 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.backseat.android.audio.FeedbackCue
+import dev.backseat.android.audio.rememberBackseatFeedback
 import dev.backseat.android.data.AppSettings
 import dev.backseat.android.data.BackseatApi
 import dev.backseat.android.ui.theme.backseatColors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+private enum class InboxTab { PENDING, SENT }
+
+private data class InboxUndoState(
+    val label: String,
+    val items: List<InboxItem>,
+    val singleIndex: Int? = null,
+)
+
 /**
- * 灵感收件箱（离线优先）：手机连不上 Mac（甚至没网）时，先用系统中文语音识别或手动文字把灵感
- * 存进本机队列；连上 Mac 后逐条发送到 Mac 当前输入框（`BackseatApi.prompt(submit = true)`）。
- *
- * 可嵌入的完整面板，包含：
- * - 手动输入 + 「添加到收件箱」（语音识别不可用时的兜底）；
- * - 语音录入（[InboxSpeechRecognizer]，`zh-CN`，优先设备本地识别）：开始/停止并识别/识别态/可读错误；
- *   面板**自己处理 RECORD_AUDIO 运行时权限**（Manifest 已声明），不需要宿主传权限回调；
- * - 队列列表（最新在上）：时间、失败原因、编辑、删除、发送单条/重试；
- * - 「全部发送」（仅 `connected = true` 时启用）：按时间从旧到新逐条发，中途失败/断线即停，剩余保留；
- * - 清空（带确认对话框）；离线/空态/错误/成功提示；隐私说明。
- *
- * 发送逻辑在 [InboxSender] 中；数据在 [InboxStore]（进程级单例，本次进程内及重启后都能看到同一队列）。
- * 不写死地址/token，host/port/token 全部由调用方传入；发送时直接使用当前传入值。
- *
- * 布局：整块内容自己纵向滚动（`verticalScroll`），建议宿主给有界高度（例如 tab 内容区
- * `Modifier.fillMaxSize()`）；不要放在另一个 `LazyColumn` 的 item 里（会因无限高度崩溃）。
- *
- * 已知限制：
- * - 语音识别由系统 `SpeechRecognizer` 提供：设备没有识别服务、无中文离线包且无网络、无权限时会
- *   显示可读原因；不保存原始录音，识别失败后只能重试或手动输入；
- * - 发送不自动触发，需要用户点「发送 / 全部发送」（避免把内容误写进 Mac 当前输入框）；
- * - 发送协程绑定本面板的 composition：发送途中离开页面会取消未完成的请求，条目不丢（复位为待发送），
- *   回来后可重试；已到达 Mac 但未收到响应的极端情况可能重复发送一次（至少一次语义）。
- *
- * @param api 共享的 [BackseatApi]。
- * @param host Mac 地址（不写死）。
- * @param port Mac HTTP 端口。
- * @param token 配对 token（不写死）。
- * @param connected 是否已连上 Mac；为 false 时语音/文本照常录入，发送相关按钮禁用。
- * @param modifier 作用于面板最外层（`fillMaxWidth`、滚动、IME padding 已由内部处理）。
+ * 灵感收件箱（本机瞬时灵感工具箱，按需决定是否发送）：
+ * - 记下来的灵感只保存在本机，不会自动发送到 Mac；
+ * - 等时机合适时，可自由选择「填入 Mac」（`submit = false` 不回车、保留在待处理列表）、
+ *   「直接发送」（`submit = true` 并归入「已发送」留档）、或「复制」；
+ * - 支持系统中文语音转文字（需 Manifest `<queries>` 声明 `RecognitionService`）与手动文本录入；
+ * - 删除 / 清空提供顶部「撤销」恢复条，避免误删。
  */
 @Composable
 fun InboxPanel(
@@ -96,7 +98,11 @@ fun InboxPanel(
     connected: Boolean,
     modifier: Modifier = Modifier,
     showTitle: Boolean = true,
+    quickDraftText: String? = null,
+    onSaveQuickDraft: (() -> Unit)? = null,
 ) {
+    val colors = MaterialTheme.backseatColors
+    val feedback = rememberBackseatFeedback()
     val context = LocalContext.current
     val appContext = context.applicationContext
     val store = remember(appContext) { InboxStore.get(appContext) }
@@ -105,6 +111,8 @@ fun InboxPanel(
         InboxSender(api, store) { appSettings.state.value.sendShortcut.key }
     }
     val items by store.items.collectAsStateWithLifecycle()
+    val pendingItems = remember(items) { items.filter { it.isPending } }
+    val sentItems = remember(items) { items.filterNot { it.isPending } }
     val scope = rememberCoroutineScope()
     val latestConnected = rememberUpdatedState(connected)
 
@@ -114,16 +122,17 @@ fun InboxPanel(
         onDispose { speech.destroy() }
     }
 
+    var activeTab by remember { mutableStateOf(InboxTab.PENDING) }
     var draft by remember { mutableStateOf("") }
     var editingId by remember { mutableStateOf<String?>(null) }
     var editingText by remember { mutableStateOf("") }
     var confirmClear by remember { mutableStateOf(false) }
-    var sendingItemId by remember { mutableStateOf<String?>(null) }
-    var sendingAll by remember { mutableStateOf(false) }
-    // 正在发送第 (first + 1) 条，共 second 条
-    var sendProgress by remember { mutableStateOf(0 to 0) }
+    var busyItemId by remember { mutableStateOf<String?>(null) }
+    var busyActionLabel by remember { mutableStateOf<String?>(null) }
+    var merging by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var undoState by remember { mutableStateOf<InboxUndoState?>(null) }
 
     var hasMicPermission by remember {
         mutableStateOf(
@@ -144,34 +153,55 @@ fun InboxPanel(
         } else {
             pendingStart = false
             micDenied = true
-            errorMessage = "没有麦克风权限，无法语音录入。可点「重新授权麦克风」再申请一次，或在系统设置里为本应用开启麦克风；也可以直接输入文字。"
+            errorMessage = "没有麦克风权限，无法语音转文字；也可以直接用输入法语音键盘或打字记录。"
             notice = null
         }
     }
 
-    val sending = sendingAll || sendingItemId != null
+    // 如果已发送历史被清空，自动回到待处理页签。
+    LaunchedEffect(sentItems.isEmpty(), activeTab) {
+        if (activeTab == InboxTab.SENT && sentItems.isEmpty()) {
+            activeTab = InboxTab.PENDING
+        }
+    }
+
+    val busy = merging || busyItemId != null
 
     fun clearFeedback() {
         errorMessage = null
         notice = null
     }
 
+    fun copyToClipboard(text: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("灵感", text))
+        feedback.perform(FeedbackCue.KEY_TAP)
+        errorMessage = null
+        notice = "已复制到手机剪贴板"
+    }
+
     fun recordSpeechResult(text: String) {
-        when (store.add(text)) {
-            is InboxAddResult.Added -> {
-                notice = "语音已识别并保存到本机收件箱（共 ${store.items.value.size} 条）。"
-                errorMessage = null
+        if (draft.isBlank()) {
+            when (store.add(text)) {
+                is InboxAddResult.Added -> {
+                    activeTab = InboxTab.PENDING
+                    errorMessage = null
+                    notice = "语音已识别并存入本机（共 ${store.pendingCount} 条待处理）"
+                }
+                InboxAddResult.Empty -> {
+                    errorMessage = "没有识别到内容，请再说一次，或直接输入文字。"
+                    notice = null
+                }
+                InboxAddResult.Full -> {
+                    draft = text
+                    errorMessage = "收件箱已满（最多 ${InboxStore.MAX_ITEMS} 条），识别文字已放进输入框。"
+                    notice = null
+                }
             }
-            InboxAddResult.Empty -> {
-                errorMessage = "没有识别到内容，请再说一次，或直接输入文字。"
-                notice = null
-            }
-            InboxAddResult.Full -> {
-                // 识别成功但队列已满：把文字放进输入框，避免用户白说一遍。
-                draft = text
-                errorMessage = "收件箱已满（最多 ${InboxStore.MAX_ITEMS} 条），识别出的文字已放进输入框；请先发送或删除一些再添加。"
-                notice = null
-            }
+        } else {
+            draft = "${draft.trimEnd()}\n$text"
+            errorMessage = null
+            notice = "语音结果已追加到输入框，确认后点「存入收件箱」"
         }
     }
 
@@ -192,36 +222,34 @@ fun InboxPanel(
     fun addDraft() {
         val text = draft.trim()
         if (text.isEmpty()) {
-            errorMessage = "内容为空，写点东西再添加。"
+            errorMessage = "写点东西再存入收件箱。"
             notice = null
             return
         }
         when (store.add(text)) {
             is InboxAddResult.Added -> {
+                feedback.perform(FeedbackCue.KEY_TAP)
                 draft = ""
-                notice = "已保存到本机收件箱（共 ${store.items.value.size} 条）。"
+                activeTab = InboxTab.PENDING
                 errorMessage = null
+                notice = "已存入本机（不会自动发送到 Mac）"
             }
             InboxAddResult.Empty -> {
-                errorMessage = "内容为空，写点东西再添加。"
+                errorMessage = "写点东西再存入收件箱。"
                 notice = null
             }
             InboxAddResult.Full -> {
-                errorMessage = "收件箱已满（最多 ${InboxStore.MAX_ITEMS} 条），请先发送或删除一部分，再添加新的灵感。"
+                errorMessage = "收件箱已满（最多 ${InboxStore.MAX_ITEMS} 条），请先清理部分条目。"
                 notice = null
             }
         }
     }
 
-    /**
-     * 发送前把正在编辑的内容保存掉，避免点「发送 / 全部发送」时悄悄丢掉未保存的修改。
-     * 编辑框为空（或只剩空白）时阻止发送并提示，由用户自己决定保存还是取消。
-     */
     fun commitPendingEdit(): Boolean {
         val id = editingId ?: return true
         val clean = editingText.trim()
         if (clean.isEmpty()) {
-            errorMessage = "正在编辑的内容不能为空，请先保存或取消编辑，再发送。"
+            errorMessage = "正在编辑的内容不能为空，请先保存或取消。"
             notice = null
             return false
         }
@@ -231,89 +259,145 @@ fun InboxPanel(
         return true
     }
 
-    fun beginSendOne(item: InboxItem) {
-        if (sending) return
-        if (!connected) {
-            errorMessage = "还没连上 Mac，先等连接恢复再发送；灵感会继续保存在本机。"
+    fun beginInsertOne(item: InboxItem) {
+        if (busy) return
+        if (!latestConnected.value) {
+            errorMessage = "当前离线，灵感仍安全保存在本机；连上 Mac 后可填入。"
             notice = null
             return
         }
         if (!commitPendingEdit()) return
-        val fresh = store.items.value.firstOrNull { it.id == item.id }
-        if (fresh == null) {
-            errorMessage = "这条灵感已经不在收件箱里了。"
+        val fresh = store.items.value.firstOrNull { it.id == item.id } ?: return
+        busyItemId = fresh.id
+        busyActionLabel = "填入中…"
+        clearFeedback()
+        scope.launch {
+            try {
+                if (fresh.status == InboxStatus.SENT) {
+                    api.prompt(
+                        host, port, token, fresh.text,
+                        submit = false,
+                        sendKey = appSettings.state.value.sendShortcut.key,
+                    )
+                    notice = "已再次填入 Mac 输入框（未发送）"
+                } else {
+                    when (val result = sender.insertOne(host, port, token, fresh)) {
+                        InboxSendResult.Inserted -> {
+                            notice = "已填入 Mac 输入框（未发送，条目已保留）"
+                        }
+                        InboxSendResult.Sent -> {
+                            notice = "已填入 Mac"
+                        }
+                        is InboxSendResult.Failed -> {
+                            errorMessage = "填入失败：${result.message}，条目仍在本机。"
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                errorMessage = "填入失败：${e.message?.takeIf { it.isNotBlank() } ?: "网络错误"}"
+            } finally {
+                busyItemId = null
+                busyActionLabel = null
+            }
+        }
+    }
+
+    fun beginSendOne(item: InboxItem) {
+        if (busy) return
+        if (!latestConnected.value) {
+            errorMessage = "当前离线，灵感仍安全保存在本机；连上 Mac 后可发送。"
             notice = null
             return
         }
-        if (fresh.text.isBlank()) {
-            errorMessage = "这条灵感内容为空，请先编辑或删除。"
-            notice = null
-            return
-        }
-        sendingItemId = fresh.id
-        sendProgress = 0 to 0
+        if (!commitPendingEdit()) return
+        val fresh = store.items.value.firstOrNull { it.id == item.id } ?: return
+        busyItemId = fresh.id
+        busyActionLabel = "发送中…"
         clearFeedback()
         scope.launch {
             try {
                 when (val result = sender.sendOne(host, port, token, fresh)) {
-                    InboxSendResult.Sent ->
-                        notice = "已发送"
-                    is InboxSendResult.Failed ->
-                        errorMessage = "发送失败：${result.message}。内容已保留在本机，可点「重试」。"
+                    InboxSendResult.Sent -> {
+                        notice = "已发送，并归入「已发送」留档"
+                    }
+                    InboxSendResult.Inserted -> {
+                        notice = "已填入 Mac 输入框"
+                    }
+                    is InboxSendResult.Failed -> {
+                        errorMessage = "发送失败：${result.message}，内容仍保留在待处理。"
+                    }
                 }
             } finally {
-                sendingItemId = null
+                busyItemId = null
+                busyActionLabel = null
             }
         }
     }
 
-    fun beginSendAll() {
-        if (sending) return
-        if (!connected) {
-            errorMessage = "还没连上 Mac，先等连接恢复再发送；灵感会继续保存在本机。"
+    fun beginMergeInsert() {
+        if (busy) return
+        if (!latestConnected.value) {
+            errorMessage = "当前离线，灵感仍安全保存在本机；连上 Mac 后可合并填入。"
             notice = null
             return
         }
         if (!commitPendingEdit()) return
-        val sendable = store.items.value.count { it.isSendable }
-        if (sendable == 0) {
-            errorMessage = "收件箱里没有可发送的内容。"
-            notice = null
-            return
-        }
-        sendingAll = true
-        sendProgress = 0 to sendable
+        val count = pendingItems.count { it.isSendable }
+        if (count == 0) return
+        merging = true
         clearFeedback()
         scope.launch {
             try {
-                val result = sender.sendAll(
-                    host = host,
-                    port = port,
-                    token = token,
-                    isConnected = { latestConnected.value },
-                    onProgress = { index, total, _ -> sendProgress = index to total },
-                )
-                when {
-                    result.total == 0 ->
-                        errorMessage = "收件箱里没有可发送的内容。"
-                    result.allSent ->
-                        notice = "已全部发送"
-                    result.stoppedByDisconnect ->
-                        errorMessage = "已发送 ${result.sent} 条；与 Mac 的连接已断开，剩余 ${result.total - result.sent} 条" +
-                            "已保留在本机，连上后可再点「全部发送」重试。"
-                    else ->
-                        errorMessage = "已发送 ${result.sent} 条；第 ${result.sent + 1} 条发送失败：" +
-                            "${result.failedMessage ?: "未知错误"}。本次未发送的 ${result.total - result.sent} 条仍保留在本机，" +
-                            "可稍后重试。"
+                val (n, result) = sender.mergeInsertPending(host, port, token)
+                when (result) {
+                    InboxSendResult.Inserted, InboxSendResult.Sent -> {
+                        notice = "已将 $n 条待处理灵感合并填入 Mac 输入框（未发送，本机条目全部保留）"
+                    }
+                    is InboxSendResult.Failed -> {
+                        errorMessage = "合并填入失败：${result.message}"
+                    }
                 }
             } finally {
-                sendingAll = false
-                sendProgress = 0 to 0
+                merging = false
             }
         }
     }
 
-    // 权限申请返回 granted 后，等状态生效再自动开始录音。
+    fun deleteItem(item: InboxItem) {
+        if (busy) return
+        val index = store.items.value.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+        if (editingId == item.id) {
+            editingId = null
+            editingText = ""
+        }
+        if (store.remove(item.id)) {
+            feedback.perform(FeedbackCue.UNDO_CANCEL)
+            undoState = InboxUndoState(
+                label = "已删除 1 条灵感",
+                items = listOf(item),
+                singleIndex = index,
+            )
+            errorMessage = null
+            notice = null
+        }
+    }
+
+    fun performUndo() {
+        val undo = undoState ?: return
+        undoState = null
+        feedback.perform(FeedbackCue.KEY_TAP)
+        if (undo.singleIndex != null && undo.items.size == 1) {
+            val restored = store.restore(undo.items.first(), undo.singleIndex)
+            notice = if (restored) "已恢复刚才删除的灵感" else "无法恢复（队列已满或已存在）"
+        } else {
+            val restored = store.restoreAll(undo.items)
+            notice = if (restored > 0) "已恢复 $restored 条灵感" else "没有可恢复的灵感"
+        }
+        errorMessage = null
+    }
+
     LaunchedEffect(pendingStart, hasMicPermission) {
         if (pendingStart && hasMicPermission) {
             pendingStart = false
@@ -321,14 +405,9 @@ fun InboxPanel(
         }
     }
 
-    val sendableCount = items.count { it.isSendable }
-    val sendAllEnabled = connected && sendableCount > 0 && !sending
-    val sendingLabel = if (sendProgress.second > 0) {
-        val current = (sendProgress.first + 1).coerceAtMost(sendProgress.second)
-        "正在发送第 $current/${sendProgress.second} 条…"
-    } else {
-        "正在发送…"
-    }
+    val shownItems = if (activeTab == InboxTab.PENDING) pendingItems else sentItems
+    val pendingSendableCount = remember(pendingItems) { pendingItems.count { it.isSendable } }
+    val clearLabel = if (activeTab == InboxTab.PENDING) "清空待处理" else "清空已发送"
 
     Column(
         modifier = modifier
@@ -343,143 +422,361 @@ fun InboxPanel(
                 .fillMaxWidth()
                 .align(Alignment.CenterHorizontally),
         ) {
-            // 标题 + 清空
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                if (showTitle) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "灵感收件箱",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                } else {
-                    Spacer(Modifier.weight(1f))
-                }
-                TextButton(
-                    onClick = { confirmClear = true },
-                    enabled = items.isNotEmpty() && !sending,
-                ) { Text("清空") }
-            }
-            Spacer(Modifier.height(8.dp))
-
-            if (!connected) {
-                InboxNoticeCard(
-                    text = "离线，连上 Mac 后发送",
-                    warning = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-            }
-
-            // 手动文本输入（语音不可用时的兜底）
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("记一条灵感") },
-                minLines = 2,
-                maxLines = 6,
-            )
-            Spacer(Modifier.height(6.dp))
+            // 标题栏 + 本机计数 + 清空
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Button(
-                    onClick = { addDraft() },
-                    enabled = draft.isNotBlank(),
-                    shape = RoundedCornerShape(11.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.backseatColors.accentFill,
-                        contentColor = androidx.compose.ui.graphics.Color.White,
-                    ),
-                ) {
-                    Text("添加到收件箱")
+                if (showTitle) {
+                    Text(
+                        text = "灵感收件箱",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.text,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Text(
+                        text = "仅存本机 · ${items.size}/${InboxStore.MAX_ITEMS}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.text2,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
-                Spacer(Modifier.weight(1f))
-                Text(
-                    "本机 ${items.size}/${InboxStore.MAX_ITEMS}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                TextButton(
+                    onClick = { confirmClear = true },
+                    enabled = shownItems.isNotEmpty() && !busy,
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.text2),
+                ) {
+                    Text(clearLabel, fontSize = 13.sp)
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+
+            // 离线冷静提示（不是报错，记录功能完全正常）
+            if (!connected) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = colors.sunken,
+                    border = BorderStroke(1.dp, colors.line.copy(alpha = 0.7f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "仅本机暂存 · 连上 Mac 后可按需填入或发送",
+                        color = colors.text2,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
             }
 
-            Spacer(Modifier.height(12.dp))
-
-            // 语音录入
-            InboxVoiceBar(
-                speechState = speechState,
-                hasMicPermission = hasMicPermission,
-                micDenied = micDenied,
-                onToggle = {
-                    when (speechState) {
-                        InboxSpeechState.Idle, is InboxSpeechState.Error -> startListening()
-                        InboxSpeechState.Listening, is InboxSpeechState.Heard -> {
-                            clearFeedback()
-                            speech.stop()
+            // 来自纯语音模式草稿的一键转存条
+            if (!quickDraftText.isNullOrBlank() && onSaveQuickDraft != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.accent.copy(alpha = 0.10f),
+                    border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.30f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "当前编辑框有未发送草稿",
+                                color = colors.text,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = quickDraftText.replace('\n', ' ').trim(),
+                                color = colors.text2,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                        InboxSpeechState.Finishing -> Unit
+                        Button(
+                            onClick = {
+                                feedback.perform(FeedbackCue.KEY_TAP)
+                                onSaveQuickDraft()
+                                activeTab = InboxTab.PENDING
+                                notice = "已将当前草稿存为本机灵感"
+                                errorMessage = null
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.accentFill,
+                                contentColor = Color.White,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier.height(34.dp),
+                        ) {
+                            Text("存为灵感", fontSize = 12.sp, maxLines = 1)
+                        }
                     }
-                },
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+
+            // 撤销条（删除 / 清空后可一键恢复）
+            undoState?.let { undo ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = colors.raised,
+                    border = BorderStroke(1.dp, colors.line),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = undo.label,
+                            color = colors.text,
+                            fontSize = 12.5.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = ::performUndo,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier.height(32.dp),
+                        ) {
+                            Text("撤销", color = colors.accent, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+
+            // 快速记灵感卡片（暖色风格）
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = colors.card, contentColor = colors.text),
+                border = BorderStroke(1.dp, colors.line.copy(alpha = 0.7f)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                 modifier = Modifier.fillMaxWidth(),
-            )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = {
+                            Text(
+                                "记一条瞬时灵感，只存在本机，不会自动发到电脑…",
+                                color = colors.text3,
+                                fontSize = 13.5.sp,
+                            )
+                        },
+                        minLines = 2,
+                        maxLines = 6,
+                        shape = RoundedCornerShape(13.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = colors.accent.copy(alpha = 0.65f),
+                            unfocusedBorderColor = colors.line,
+                            focusedTextColor = colors.text,
+                            unfocusedTextColor = colors.text,
+                            cursorColor = colors.accentFill,
+                        ),
+                    )
+                    InboxVoiceStatusLine(speechState = speechState, hasMicPermission = hasMicPermission)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val finishing = speechState is InboxSpeechState.Finishing
+                        val listening = speechState is InboxSpeechState.Listening || speechState is InboxSpeechState.Heard
+                        val voiceLabel = when (speechState) {
+                            InboxSpeechState.Idle -> when {
+                                hasMicPermission -> "语音转文字"
+                                micDenied -> "重新授权"
+                                else -> "授权语音"
+                            }
+                            is InboxSpeechState.Error -> if (hasMicPermission) "重新录音" else "授权语音"
+                            InboxSpeechState.Listening, is InboxSpeechState.Heard -> "停止识别"
+                            InboxSpeechState.Finishing -> "识别中…"
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                when (speechState) {
+                                    InboxSpeechState.Idle, is InboxSpeechState.Error -> startListening()
+                                    InboxSpeechState.Listening, is InboxSpeechState.Heard -> {
+                                        clearFeedback()
+                                        speech.stop()
+                                    }
+                                    InboxSpeechState.Finishing -> Unit
+                                }
+                            },
+                            enabled = !finishing,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (listening) colors.accent.copy(alpha = 0.65f) else colors.line,
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (listening) colors.accent.copy(alpha = 0.12f) else colors.card,
+                                contentColor = if (listening) colors.accent else colors.text,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp),
+                        ) {
+                            if (finishing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colors.accent,
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(voiceLabel, fontSize = 13.sp, maxLines = 1)
+                        }
+                        Button(
+                            onClick = ::addDraft,
+                            enabled = draft.isNotBlank(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.accentFill,
+                                contentColor = Color.White,
+                                disabledContainerColor = colors.sunken,
+                                disabledContentColor = colors.text3,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp),
+                        ) {
+                            Text("存入收件箱", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
+                    }
+                    Text(
+                        text = "提示：也可以直接点输入框，用手机输入法自带语音键盘录入。",
+                        color = colors.text3,
+                        fontSize = 11.sp,
+                    )
+                }
+            }
 
             errorMessage?.let { message ->
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = colors.dangerBg,
                     modifier = Modifier.fillMaxWidth(),
-                )
+                ) {
+                    Text(
+                        message,
+                        color = colors.dangerText,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
             }
             notice?.let { message ->
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary,
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = colors.ok.copy(alpha = 0.14f),
                     modifier = Modifier.fillMaxWidth(),
-                )
+                ) {
+                    Text(
+                        message,
+                        color = colors.okText,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
 
-            // 队列标题
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    "本机队列",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "${items.size} 条",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            // 列表头部：仅当有已发送历史时展示切换胶囊
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (sentItems.isNotEmpty() || activeTab == InboxTab.SENT) {
+                    InboxTabChip(
+                        label = "待处理 (${pendingItems.size})",
+                        selected = activeTab == InboxTab.PENDING,
+                        onClick = { activeTab = InboxTab.PENDING },
+                    )
+                    InboxTabChip(
+                        label = "已发送 (${sentItems.size})",
+                        selected = activeTab == InboxTab.SENT,
+                        onClick = { activeTab = InboxTab.SENT },
+                    )
+                } else {
+                    Text(
+                        "待处理灵感",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.text,
+                    )
+                    Text(
+                        "${pendingItems.size} 条",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.text2,
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                if (showTitle) {
+                    Text(
+                        "${items.size}/${InboxStore.MAX_ITEMS}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.text3,
+                    )
+                }
             }
             Spacer(Modifier.height(8.dp))
 
-            if (items.isEmpty()) {
-                InboxNoticeCard(
-                    text = "暂无内容",
+            if (shownItems.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.card,
+                    border = BorderStroke(1.dp, colors.line.copy(alpha = 0.55f)),
                     modifier = Modifier.fillMaxWidth(),
-                )
+                ) {
+                    Text(
+                        text = if (activeTab == InboxTab.PENDING) {
+                            "还没有暂存的灵感。随手记下来，等想发的时候再填入或发送。"
+                        } else {
+                            "暂无已发送记录。"
+                        },
+                        color = colors.text2,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                    )
+                }
             } else {
-                items.forEach { item ->
+                shownItems.forEach { item ->
                     key(item.id) {
                         InboxItemCard(
                             item = item,
+                            isSentTab = activeTab == InboxTab.SENT,
                             connected = connected,
-                            sendingAny = sending,
-                            sendingThis = sendingItemId == item.id,
+                            busyAny = busy,
+                            busyThisLabel = if (busyItemId == item.id) busyActionLabel else null,
                             isEditing = editingId == item.id,
                             editingText = editingText,
                             onEditingTextChange = { editingText = it },
                             onStartEdit = {
-                                if (!sending) {
+                                if (!busy) {
                                     editingId = item.id
                                     editingText = item.text
                                     clearFeedback()
@@ -500,29 +797,27 @@ fun InboxPanel(
                                         editingId = null
                                         editingText = ""
                                         errorMessage = null
-                                        notice = "已修改，内容仍保存在本机收件箱。"
+                                        notice = "已修改，仍保存在本机"
                                     }
                                     else -> {
                                         editingId = null
                                         editingText = ""
-                                        errorMessage = "这条灵感已经不在收件箱里了。"
+                                        errorMessage = "这条灵感已不在列表中。"
                                         notice = null
                                     }
                                 }
                             },
-                            onDelete = {
-                                if (!sending) {
-                                    if (editingId == item.id) {
-                                        editingId = null
-                                        editingText = ""
-                                    }
-                                    if (store.remove(item.id)) {
-                                        errorMessage = null
-                                        notice = "已删除 1 条灵感。"
-                                    }
+                            onCopy = { copyToClipboard(item.text) },
+                            onDelete = { deleteItem(item) },
+                            onInsert = { beginInsertOne(item) },
+                            onSend = { beginSendOne(item) },
+                            onRestorePending = {
+                                if (store.markReady(item.id)) {
+                                    feedback.perform(FeedbackCue.KEY_TAP)
+                                    notice = "已放回待处理列表"
+                                    errorMessage = null
                                 }
                             },
-                            onSend = { beginSendOne(item) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(bottom = 8.dp),
@@ -531,28 +826,38 @@ fun InboxPanel(
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
-
-            // 全部发送
-            Button(
-                onClick = { beginSendAll() },
-                enabled = sendAllEnabled,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                if (sendingAll) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = if (sendAllEnabled) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(sendingLabel)
-                } else {
-                    Text("全部发送（$sendableCount 条）")
+            if (activeTab == InboxTab.PENDING && pendingSendableCount >= 2) {
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = ::beginMergeInsert,
+                    enabled = connected && !busy,
+                    shape = RoundedCornerShape(13.dp),
+                    border = BorderStroke(1.dp, if (connected) colors.accent.copy(alpha = 0.5f) else colors.line),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = colors.card,
+                        contentColor = colors.accent,
+                        disabledContainerColor = colors.sunken,
+                        disabledContentColor = colors.text3,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                ) {
+                    if (merging) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(15.dp),
+                            strokeWidth = 2.dp,
+                            color = colors.accent,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("正在填入 Mac…")
+                    } else {
+                        Text(
+                            "合并填入 Mac（$pendingSendableCount 条 · 不发送）",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(14.dp))
@@ -560,25 +865,34 @@ fun InboxPanel(
     }
 
     if (confirmClear) {
+        val isPendingTab = activeTab == InboxTab.PENDING
+        val targetCount = if (isPendingTab) pendingItems.size else sentItems.size
         AlertDialog(
             onDismissRequest = { confirmClear = false },
-            title = { Text("清空收件箱里的 ${items.size} 条？") },
-            text = { Text("删掉后找不回来，还没发送的灵感也会一起删除。") },
+            title = {
+                Text(if (isPendingTab) "清空待处理的 $targetCount 条灵感？" else "清空 $targetCount 条已发送记录？")
+            },
+            text = {
+                Text("清空后可通过顶部提示条立即撤销恢复。")
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val removed = store.clear()
                         confirmClear = false
                         editingId = null
                         editingText = ""
-                        if (removed > 0) {
+                        val removed = if (isPendingTab) store.clearPending() else store.clearSent()
+                        if (removed.isNotEmpty()) {
+                            feedback.perform(FeedbackCue.UNDO_CANCEL)
+                            undoState = InboxUndoState(
+                                label = "已清空 ${removed.size} 条${if (isPendingTab) "待处理灵感" else "已发送记录"}",
+                                items = removed,
+                            )
                             errorMessage = null
-                            notice = "已清空收件箱（删除 $removed 条）。"
+                            notice = null
                         }
                     },
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error,
-                    ),
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.dangerText),
                 ) { Text("清空") }
             },
             dismissButton = {
@@ -588,67 +902,102 @@ fun InboxPanel(
     }
 }
 
-/** 私有小提示卡片：离线提示、空态、隐私说明共用。 */
 @Composable
-private fun InboxNoticeCard(
-    text: String,
-    modifier: Modifier = Modifier,
-    warning: Boolean = false,
+private fun InboxTabChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
 ) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        color = if (warning) {
-            MaterialTheme.colorScheme.errorContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant
-        },
-        contentColor = if (warning) {
-            MaterialTheme.colorScheme.onErrorContainer
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
+    val colors = MaterialTheme.backseatColors
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(if (selected) colors.accent.copy(alpha = 0.14f) else colors.card)
+            .clickable(role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
         Text(
-            text,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            style = MaterialTheme.typography.bodySmall,
+            text = label,
+            fontSize = 12.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) colors.accent else colors.text2,
+            maxLines = 1,
         )
     }
 }
 
-/** 队列中的一条：正文/编辑态、时间、失败原因、编辑/删除/发送（重试）。 */
+@Composable
+private fun InboxVoiceStatusLine(
+    speechState: InboxSpeechState,
+    hasMicPermission: Boolean,
+) {
+    val colors = MaterialTheme.backseatColors
+    when (speechState) {
+        InboxSpeechState.Idle -> if (!hasMicPermission) {
+            Text(
+                "使用系统语音转文字需授权麦克风",
+                color = colors.text3,
+                fontSize = 11.5.sp,
+            )
+        }
+        InboxSpeechState.Listening -> Text(
+            "正在聆听，请说中文…",
+            color = colors.accent,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        is InboxSpeechState.Heard -> Text(
+            "正在聆听：${speechState.partial}",
+            color = colors.accent,
+            fontSize = 12.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        InboxSpeechState.Finishing -> Text(
+            "正在识别…",
+            color = colors.text2,
+            fontSize = 12.sp,
+        )
+        is InboxSpeechState.Error -> Text(
+            speechState.message,
+            color = colors.dangerText,
+            fontSize = 12.sp,
+        )
+    }
+}
+
 @Composable
 private fun InboxItemCard(
     item: InboxItem,
+    isSentTab: Boolean,
     connected: Boolean,
-    sendingAny: Boolean,
-    sendingThis: Boolean,
+    busyAny: Boolean,
+    busyThisLabel: String?,
     isEditing: Boolean,
     editingText: String,
     onEditingTextChange: (String) -> Unit,
     onStartEdit: () -> Unit,
     onCancelEdit: () -> Unit,
     onSaveEdit: () -> Unit,
+    onCopy: () -> Unit,
     onDelete: () -> Unit,
+    onInsert: () -> Unit,
     onSend: () -> Unit,
+    onRestorePending: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.backseatColors
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = colors.card,
-            contentColor = colors.text,
-        ),
-        border = androidx.compose.foundation.BorderStroke(1.dp, colors.line.copy(alpha = 0.65f)),
+        colors = CardDefaults.cardColors(containerColor = colors.card, contentColor = colors.text),
+        border = BorderStroke(1.dp, colors.line.copy(alpha = 0.65f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 11.dp),
         ) {
             if (isEditing) {
                 OutlinedTextField(
@@ -658,81 +1007,196 @@ private fun InboxItemCard(
                     label = { Text("编辑灵感") },
                     minLines = 2,
                     maxLines = 6,
-                    enabled = !sendingAny,
+                    enabled = !busyAny,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colors.accent.copy(alpha = 0.65f),
+                        unfocusedBorderColor = colors.line,
+                        cursorColor = colors.accentFill,
+                    ),
                 )
-                Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = onCancelEdit) { Text("取消") }
-                    Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onCancelEdit,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, colors.line),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textSoft),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp),
+                    ) { Text("取消", fontSize = 12.5.sp) }
                     Button(
                         onClick = onSaveEdit,
-                        enabled = editingText.isNotBlank() && !sendingAny,
-                    ) { Text("保存") }
+                        enabled = editingText.isNotBlank() && !busyAny,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.accentFill,
+                            contentColor = Color.White,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp),
+                    ) { Text("保存", fontSize = 12.5.sp) }
                 }
             } else {
-                Text(item.text, style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    text = item.text,
+                    color = colors.text,
+                    style = MaterialTheme.typography.bodyLarge,
+                )
                 Spacer(Modifier.height(6.dp))
 
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    val time = formatInboxTime(item.createdAt)
+                // 次级信息 + 轻操作行
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    val ts = if (isSentTab) item.sentAt ?: item.createdAt else item.createdAt
+                    val time = formatInboxTime(ts)
                     if (time.isNotEmpty()) {
-                        Text(
-                            time,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.width(8.dp))
+                        Text(time, fontSize = 11.5.sp, color = colors.text3)
                     }
                     when {
-                        sendingThis || item.status == InboxStatus.SENDING -> Text(
-                            "发送中…",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
+                        busyThisLabel != null || item.status == InboxStatus.SENDING -> InboxStatusPill(
+                            text = busyThisLabel ?: "处理中…",
+                            bg = colors.accent.copy(alpha = 0.14f),
+                            fg = colors.accent,
                         )
-                        item.status == InboxStatus.FAILED -> Text(
-                            "发送失败",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error,
+                        isSentTab -> InboxStatusPill(
+                            text = "已发送",
+                            bg = colors.ok.copy(alpha = 0.14f),
+                            fg = colors.okText,
+                        )
+                        item.status == InboxStatus.FAILED -> InboxStatusPill(
+                            text = "失败",
+                            bg = colors.dangerBg,
+                            fg = colors.dangerText,
+                        )
+                        item.insertedAt != null -> InboxStatusPill(
+                            text = "已填入",
+                            bg = colors.sunken,
+                            fg = colors.text2,
                         )
                     }
                     Spacer(Modifier.weight(1f))
+                    TextButton(
+                        onClick = onStartEdit,
+                        enabled = !busyAny,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        modifier = Modifier.height(30.dp),
+                    ) { Text("编辑", fontSize = 12.sp, color = colors.text2) }
+                    TextButton(
+                        onClick = onCopy,
+                        enabled = !busyAny,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        modifier = Modifier.height(30.dp),
+                    ) { Text("复制", fontSize = 12.sp, color = colors.text2) }
+                    TextButton(
+                        onClick = onDelete,
+                        enabled = !busyAny,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        modifier = Modifier.height(30.dp),
+                    ) { Text("删除", fontSize = 12.sp, color = colors.dangerText) }
                 }
 
-                item.lastError?.takeIf { it.isNotBlank() }?.let { error ->
+                item.lastError?.takeIf { it.isNotBlank() && !isSentTab }?.let { error ->
                     Spacer(Modifier.height(2.dp))
                     Text(
                         "上次失败：$error",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
+                        color = colors.dangerText,
                     )
                 }
-                Spacer(Modifier.height(4.dp))
+
+                Spacer(Modifier.height(8.dp))
+                // 主操作并排两列
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    TextButton(onClick = onStartEdit, enabled = !sendingAny) { Text("编辑") }
-                    TextButton(
-                        onClick = onDelete,
-                        enabled = !sendingAny,
-                        colors = ButtonDefaults.textButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error,
-                        ),
-                    ) { Text("删除") }
-                    Spacer(Modifier.weight(1f))
-                    Button(
-                        onClick = onSend,
-                        enabled = connected && !sendingAny && item.text.isNotBlank(),
-                    ) {
-                        Text(
-                            when {
-                                sendingThis -> "发送中…"
-                                item.status == InboxStatus.FAILED -> "重试"
-                                else -> "发送"
-                            },
-                        )
+                    if (isSentTab) {
+                        OutlinedButton(
+                            onClick = onRestorePending,
+                            enabled = !busyAny,
+                            shape = RoundedCornerShape(11.dp),
+                            border = BorderStroke(1.dp, colors.line),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.text),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(38.dp),
+                        ) {
+                            Text("放回待处理", fontSize = 12.5.sp, maxLines = 1)
+                        }
+                        Button(
+                            onClick = onInsert,
+                            enabled = connected && !busyAny && item.text.isNotBlank(),
+                            shape = RoundedCornerShape(11.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.raised,
+                                contentColor = colors.text,
+                                disabledContainerColor = colors.sunken,
+                                disabledContentColor = colors.text3,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(38.dp),
+                        ) {
+                            Text("再次填入", fontSize = 12.5.sp, maxLines = 1)
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = onInsert,
+                            enabled = connected && !busyAny && item.text.isNotBlank(),
+                            shape = RoundedCornerShape(11.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (connected) colors.accent.copy(alpha = 0.55f) else colors.line,
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = colors.card,
+                                contentColor = colors.accent,
+                                disabledContentColor = colors.text3,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(38.dp),
+                        ) {
+                            Text("填入 Mac", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                        }
+                        Button(
+                            onClick = onSend,
+                            enabled = connected && !busyAny && item.text.isNotBlank(),
+                            shape = RoundedCornerShape(11.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.accentFill,
+                                contentColor = Color.White,
+                                disabledContainerColor = colors.sunken,
+                                disabledContentColor = colors.text3,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(38.dp),
+                        ) {
+                            Text(
+                                when {
+                                    busyThisLabel != null -> busyThisLabel
+                                    item.status == InboxStatus.FAILED -> "重试发送"
+                                    else -> "直接发送"
+                                },
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
@@ -740,92 +1204,20 @@ private fun InboxItemCard(
     }
 }
 
-/**
- * 语音录入条：按钮状态随 [InboxSpeechState] 变化，并展示聆听中/部分文字/识别中/可读错误。
- * 「开始录音」前由面板检查并申请 RECORD_AUDIO 权限。
- */
 @Composable
-private fun InboxVoiceBar(
-    speechState: InboxSpeechState,
-    hasMicPermission: Boolean,
-    micDenied: Boolean,
-    onToggle: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val finishing = speechState is InboxSpeechState.Finishing
-    val label = when (speechState) {
-        InboxSpeechState.Idle -> when {
-            hasMicPermission -> "开始录音"
-            micDenied -> "重新授权麦克风"
-            else -> "授权麦克风"
-        }
-        is InboxSpeechState.Error -> if (hasMicPermission) "重新录音" else "授权麦克风"
-        InboxSpeechState.Listening, is InboxSpeechState.Heard -> "停止并识别"
-        InboxSpeechState.Finishing -> "正在识别…"
-    }
-    val enabled = !finishing
-
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-        contentColor = MaterialTheme.colorScheme.onSurface,
+private fun InboxStatusPill(text: String, bg: Color, fg: Color) {
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(bg)
+            .padding(horizontal = 7.dp, vertical = 2.dp),
     ) {
-        Column(Modifier.fillMaxWidth().padding(12.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                FilledTonalButton(onClick = onToggle, enabled = enabled) {
-                    if (finishing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text(label)
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            when (speechState) {
-                InboxSpeechState.Idle -> if (!hasMicPermission) {
-                    Text(
-                        "需要麦克风权限",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                InboxSpeechState.Listening -> Text(
-                    "正在聆听，请说中文…",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                is InboxSpeechState.Heard -> Text(
-                    "正在聆听：${speechState.partial}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                InboxSpeechState.Finishing -> Text(
-                    "正在识别…",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                is InboxSpeechState.Error -> Text(
-                    speechState.message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-        }
+        Text(text = text, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = fg, maxLines = 1)
     }
 }
 
 private val INBOX_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日 HH:mm")
 
-/** 条目时间展示（本地时区）；无效时间返回空串。 */
 private fun formatInboxTime(millis: Long): String {
     if (millis <= 0L) return ""
     return runCatching {

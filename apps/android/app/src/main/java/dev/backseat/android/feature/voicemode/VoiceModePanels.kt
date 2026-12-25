@@ -119,6 +119,9 @@ internal fun VoiceEditableInputCard(
     isFocused: Boolean,
     error: String?,
     syncNote: String?,
+    conflictRemoteText: String? = null,
+    onUseRemote: () -> Unit = {},
+    onForceLocal: () -> Unit = {},
     onFocusChange: (Boolean) -> Unit,
     onRefresh: () -> Unit,
     onSaveNow: () -> Unit,
@@ -128,6 +131,7 @@ internal fun VoiceEditableInputCard(
     realtimePush: Boolean = false,
     busyBadge: String? = null,
     onTextLayoutResult: (TextLayoutResult?) -> Unit = {},
+    syncNoteIsError: Boolean = false,
     compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -148,10 +152,20 @@ internal fun VoiceEditableInputCard(
             statusBg = colors.sunken
             statusFg = colors.text3
         }
+        conflictRemoteText != null -> {
+            statusText = "● 有冲突"
+            statusBg = colors.warn.copy(alpha = 0.16f)
+            statusFg = colors.warnText
+        }
         saving -> {
             statusText = "保存中…"
             statusBg = colors.accent.copy(alpha = 0.14f)
             statusFg = colors.accent
+        }
+        syncNoteIsError && isDirty -> {
+            statusText = "● 保存失败"
+            statusBg = colors.dangerBg
+            statusFg = colors.dangerText
         }
         isDirty -> {
             statusText = "● 0.8s 自动保存"
@@ -290,6 +304,14 @@ internal fun VoiceEditableInputCard(
                 .height(1.dp)
                 .background(colors.line.copy(alpha = 0.55f)),
         )
+        if (conflictRemoteText != null) {
+            dev.backseat.android.feature.sync.SyncConflictBanner(
+                remoteText = conflictRemoteText,
+                onUseRemote = onUseRemote,
+                onForceLocal = onForceLocal,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
 
         // 多行自由编辑正文
         // 光标移动后自动滚入可见视野

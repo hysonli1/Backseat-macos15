@@ -49,6 +49,10 @@ class InboxStore private constructor(private val prefs: SharedPreferences) {
     val count: Int
         get() = _items.value.size
 
+    /** 待处理条数（不含已发送历史；用于主屏角标与提示条）。 */
+    val pendingCount: Int
+        get() = _items.value.count { it.isPending }
+
     /** 是否已达到容量上限（[MAX_ITEMS]）。 */
     val isFull: Boolean
         get() = _items.value.size >= MAX_ITEMS
@@ -128,6 +132,77 @@ class InboxStore private constructor(private val prefs: SharedPreferences) {
     fun markReady(id: String): Boolean =
         updateStatus(id) { it.copy(status = InboxStatus.READY, lastError = null) }
 
+    /** 记录最近一次「填入 Mac 输入框（不发送）」的时间，条目继续留在待处理列表。 */
+    fun markInserted(id: String, nowMs: Long = System.currentTimeMillis()): Boolean =
+        updateStatus(id) {
+            it.copy(
+                status = InboxStatus.READY,
+                lastError = null,
+                insertedAt = nowMs,
+            )
+        }
+
+    /** 标记「直接发送」成功：移入已发送历史（不直接销毁）。 */
+    fun markSent(id: String, nowMs: Long = System.currentTimeMillis()): Boolean =
+        updateStatus(id) {
+            it.copy(
+                status = InboxStatus.SENT,
+                lastError = null,
+                sentAt = nowMs,
+            )
+        }
+
+    /** 撤销单条删除：若不存在同 id 且未超容量上限，按原位置尽量恢复。 */
+    fun restore(item: InboxItem, index: Int = 0): Boolean {
+        synchronized(lock) {
+            val current = _items.value
+            if (current.any { it.id == item.id }) return false
+            if (current.size >= MAX_ITEMS) return false
+            val next = current.toMutableList()
+            next.add(index.coerceIn(0, next.size), item)
+            publish(next.toList())
+            return true
+        }
+    }
+
+    /** 撤销批量清空：把被清掉的条目合并恢复并按创建时间倒序排好。 */
+    fun restoreAll(snapshot: List<InboxItem>): Int {
+        if (snapshot.isEmpty()) return 0
+        synchronized(lock) {
+            val current = _items.value
+            val existingIds = current.map { it.id }.toSet()
+            val toAdd = snapshot.filterNot { it.id in existingIds }.take((MAX_ITEMS - current.size).coerceAtLeast(0))
+            if (toAdd.isEmpty()) return 0
+            val next = (toAdd + current).sortedByDescending { it.createdAt }
+            publish(next)
+            return toAdd.size
+        }
+    }
+
+    /** 仅清空待处理条目，保留已发送历史；返回被删掉的条目快照供撤销。 */
+    fun clearPending(): List<InboxItem> {
+        synchronized(lock) {
+            val current = _items.value
+            val removed = current.filter { it.isPending }
+            if (removed.isNotEmpty()) {
+                publish(current.filterNot { it.isPending })
+            }
+            return removed
+        }
+    }
+
+    /** 仅清空已发送历史，保留待处理灵感；返回被删掉的条目快照供撤销。 */
+    fun clearSent(): List<InboxItem> {
+        synchronized(lock) {
+            val current = _items.value
+            val removed = current.filterNot { it.isPending }
+            if (removed.isNotEmpty()) {
+                publish(current.filter { it.isPending })
+            }
+            return removed
+        }
+    }
+
     private fun updateStatus(id: String, transform: (InboxItem) -> InboxItem): Boolean {
         synchronized(lock) {
             val current = _items.value
@@ -205,6 +280,8 @@ class InboxStore private constructor(private val prefs: SharedPreferences) {
                 obj.put("createdAt", item.createdAt)
                 obj.put("status", item.status.wire)
                 if (item.lastError != null) obj.put("lastError", item.lastError)
+                if (item.insertedAt != null) obj.put("insertedAt", item.insertedAt)
+                if (item.sentAt != null) obj.put("sentAt", item.sentAt)
                 array.put(obj)
             }
             return array.toString()
@@ -225,6 +302,8 @@ class InboxStore private constructor(private val prefs: SharedPreferences) {
                         // 上次进程在发送途中退出：复位为 READY，让用户能重试，不会卡住。
                         status = if (status == InboxStatus.SENDING) InboxStatus.READY else status,
                         lastError = obj.stringOrNull("lastError")?.takeIf { it.isNotBlank() },
+                        insertedAt = if (obj.has("insertedAt") && !obj.isNull("insertedAt")) obj.optLong("insertedAt") else null,
+                        sentAt = if (obj.has("sentAt") && !obj.isNull("sentAt")) obj.optLong("sentAt") else null,
                     ),
                 )
             }

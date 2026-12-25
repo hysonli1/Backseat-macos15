@@ -142,6 +142,7 @@ internal fun CompactHomeContent(
     }
     val inboxStore = rememberInboxStore()
     val inboxItems by inboxStore.items.collectAsStateWithLifecycle()
+    val pendingInboxCount = remember(inboxItems) { inboxItems.count { it.isPending } }
     var showPhraseEditor by rememberSaveable { mutableStateOf(false) }
     val port = remember(state.port) { state.port.toIntOrNull() ?: 8787 }
     val talkGesture = rememberTalkGestureState()
@@ -173,7 +174,7 @@ internal fun CompactHomeContent(
                     Spacer(Modifier.height(8.dp))
                     HomeHeader(
                         state = state,
-                        inboxCount = inboxItems.size,
+                        inboxCount = pendingInboxCount,
                         onSetRemote = onSetRemote,
                         onOpenVoiceMode = onOpenVoiceMode,
                         onOpenApprovals = { onNavigate(CompactHomePage.APPROVALS) },
@@ -183,10 +184,10 @@ internal fun CompactHomeContent(
                     )
                     Spacer(Modifier.height(10.dp))
                     HomeStatusCard(state = state, currentTarget = currentTarget)
-                    if (inboxItems.isNotEmpty()) {
+                    if (pendingInboxCount > 0) {
                         Spacer(Modifier.height(8.dp))
                         InboxBanner(
-                            count = inboxItems.size,
+                            count = pendingInboxCount,
                             connected = state.connected,
                             onClick = { onNavigate(CompactHomePage.INBOX) },
                         )

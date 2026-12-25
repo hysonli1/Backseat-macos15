@@ -5,6 +5,7 @@ import kotlinx.coroutines.CancellationException
 
 /** 单条发送的结果。失败时条目仍在 [InboxStore] 中（标记为 [InboxStatus.FAILED]），可重试。 */
 sealed interface InboxSendResult {
+    data object Inserted : InboxSendResult
     data object Sent : InboxSendResult
     data class Failed(val message: String) : InboxSendResult
 }
@@ -63,7 +64,7 @@ class InboxSender(
             // Mac 端 /api/prompt 成功返回 200 {"ok":true}；非 2xx（空内容/未鉴权/服务异常）会抛
             // ApiException，网络错误/超时也会抛，由这里统一转成可读的失败结果。
             api.prompt(host, port, token, text, submit = true, sendKey = sendKeyProvider())
-            store.remove(item.id)
+            store.markSent(item.id)
             InboxSendResult.Sent
         } catch (e: CancellationException) {
             // 取消通常意味着页面协程被取消；不动内容，只复位状态，下次仍可发送。
@@ -75,6 +76,62 @@ class InboxSender(
             InboxSendResult.Failed(message)
         }
     }
+
+    /**
+     * 仅填入 Mac 当前输入框（`submit = false`），不自动回车，并把条目保留在待处理列表。
+     * 用户可在 Mac 上继续改写或自行决定是否发送。
+     */
+    suspend fun insertOne(
+        host: String,
+        port: Int,
+        token: String,
+        item: InboxItem,
+    ): InboxSendResult {
+        val text = item.text.trim()
+        if (text.isEmpty()) return InboxSendResult.Failed("内容为空")
+        store.markSending(item.id)
+        return try {
+            api.prompt(host, port, token, text, submit = false, sendKey = sendKeyProvider())
+            store.markInserted(item.id)
+            InboxSendResult.Inserted
+        } catch (e: CancellationException) {
+            store.markReady(item.id)
+            throw e
+        } catch (e: Exception) {
+            val message = e.message?.trim()?.takeIf { it.isNotEmpty() } ?: "填入失败"
+            store.markFailed(item.id, message)
+            InboxSendResult.Failed(message)
+        }
+    }
+
+    /**
+     * 把全部待处理灵感按创建时间从旧到新用换行合并，以 `submit = false` 一次性填入 Mac 输入框供审阅，
+     * 绝不自动提交，也不删除任何本机条目。
+     */
+    suspend fun mergeInsertPending(
+        host: String,
+        port: Int,
+        token: String,
+    ): Pair<Int, InboxSendResult> {
+        val pending = store.items.value
+            .filter { it.isSendable }
+            .sortedBy { it.createdAt }
+        if (pending.isEmpty()) return 0 to InboxSendResult.Failed("没有可填入的待处理灵感")
+        val merged = pending.joinToString("\n") { it.text.trim() }
+        if (merged.isBlank()) return 0 to InboxSendResult.Failed("内容为空")
+        return try {
+            api.prompt(host, port, token, merged, submit = false, sendKey = sendKeyProvider())
+            val now = System.currentTimeMillis()
+            pending.forEach { store.markInserted(it.id, now) }
+            pending.size to InboxSendResult.Inserted
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val message = e.message?.trim()?.takeIf { it.isNotEmpty() } ?: "填入失败"
+            pending.size to InboxSendResult.Failed(message)
+        }
+    }
+
 
     /**
      * 逐条发送当前队列里所有非空且不在发送中的条目（包括之前 FAILED 的，相当于统一重试）。
@@ -108,7 +165,7 @@ class InboxSender(
                 )
             }
             when (val result = sendOne(host, port, token, item)) {
-                InboxSendResult.Sent -> sent += 1
+                InboxSendResult.Sent, InboxSendResult.Inserted -> sent += 1
                 is InboxSendResult.Failed -> {
                     return InboxSendAllResult(
                         sent = sent,

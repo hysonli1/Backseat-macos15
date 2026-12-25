@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.res.painterResource
@@ -54,6 +55,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.backseat.android.audio.VoiceWifiLock
 import dev.backseat.android.data.AppSettingsState
 import dev.backseat.android.data.BackseatApi
 import dev.backseat.android.data.InputSocketClient
@@ -111,7 +113,8 @@ fun TrackpadScreen(
     val taps = remember { TapTracker() }
     val inspection = LocalInspectionMode.current
     val haptic = LocalHapticFeedback.current
-
+    val context = LocalContext.current
+    val wifiLock = remember(context) { VoiceWifiLock(context) }
     // 设置读取：AppSettings.state 变化会触发重组，再通过 rememberUpdatedState 送进手势协程。
     val settingsState: AppSettingsState = rememberTrackpadSettingsState(inspection)
     val latestSettings by rememberUpdatedState(settingsState)
@@ -161,9 +164,14 @@ fun TrackpadScreen(
             socket.close()
         }
     }
+    // 触控板使用期间持有低延迟 Wi-Fi 锁，避免手机/平板进入省电休眠导致高延迟抖动。
+    DisposableEffect(wifiLock, enabled, inspection) {
+        if (!inspection && enabled) wifiLock.acquire()
+        onDispose { wifiLock.release() }
+    }
 
     val colors = MaterialTheme.backseatColors
-    val padShape = RoundedCornerShape(if (embedded) 16.dp else 24.dp)
+    val padShape = RoundedCornerShape(22.dp)
     val socketText = remember(socketState, port, enabled) {
         compactSocketStatusText(socketState, port, enabled)
     }
@@ -173,266 +181,269 @@ fun TrackpadScreen(
         socketState is InputSocketState.Disconnected -> MaterialTheme.colorScheme.error
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val cardShape = RoundedCornerShape(24.dp)
-    val containerModifier = modifier
-        .fillMaxSize()
-        .clip(cardShape)
-        .background(colors.card)
-        .border(1.dp, colors.line, cardShape)
 
-    Column(
-        modifier = containerModifier.padding(
-            horizontal = if (embedded) 8.dp else 16.dp,
-            vertical = if (embedded) 8.dp else 10.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(if (embedded) 6.dp else 10.dp),
+    // 单层悬浮触控板（对齐 iOS）：整块都是点阵可触摸区域，标题、全屏按钮与断开提示均轻浮在角落。
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .heightIn(min = if (embedded) 120.dp else 240.dp)
+            .clip(padShape)
+            .background(colors.pad)
+            .border(1.dp, colors.padLine, padShape)
+            .then(
+                if (enabled) {
+                    Modifier.pointerInput(sender, taps) {
+                        detectTrackpadGestures(
+                            sender = sender,
+                            taps = taps,
+                            settings = { latestSettings },
+                            onHaptic = onHaptic,
+                        )
+                    }
+                } else {
+                    Modifier
+                },
+            ),
     ) {
-        if (embedded) {
-            // 嵌入主屏时的卡片标题行：标题在左，「全屏」入口在右；支持接缝避让边距。
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(28.dp)
-                    .padding(start = headerStartPadding, end = headerEndPadding),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "触控板",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.text3,
-                    modifier = Modifier.semantics { heading() },
-                )
-                Spacer(Modifier.weight(1f))
-                if (onExpand != null) {
-                    Surface(
-                        onClick = onExpand,
-                        shape = CircleShape,
-                        color = colors.raised,
-                        contentColor = colors.text,
-                        modifier = Modifier
-                            .height(28.dp)
-                            .semantics { contentDescription = "全屏触控板" },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            ExpandGlyph(Modifier.size(13.dp), colors.textSoft)
-                            Text(
-                                text = "全屏",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.textSoft,
-                            )
+        val dotColor = colors.padDot
+        Spacer(
+            Modifier
+                .matchParentSize()
+                .drawWithCache {
+                    val step = if (embedded) 18.dp.toPx() else 20.dp.toPx()
+                    val strokeWidth = (if (embedded) 1.dp.toPx() else 1.1.dp.toPx()) * 2f
+                    val points = ArrayList<Offset>()
+                    var y = step / 2f
+                    while (y < size.height) {
+                        var x = step / 2f
+                        while (x < size.width) {
+                            points.add(Offset(x, y))
+                            x += step
                         }
+                        y += step
                     }
-                }
+                    onDrawBehind {
+                        drawPoints(
+                            points = points,
+                            pointMode = PointMode.Points,
+                            color = dotColor,
+                            strokeWidth = strokeWidth,
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                },
+        )
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (embedded) 6.dp else 8.dp),
+        ) {
+            if (enabled) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_touch_app),
+                    contentDescription = null,
+                    tint = colors.text3,
+                    modifier = Modifier.size(30.dp),
+                )
+            } else {
+                Text(
+                    text = "未连接 Mac",
+                    style = if (embedded) {
+                        MaterialTheme.typography.titleSmall
+                    } else {
+                        MaterialTheme.typography.titleMedium
+                    },
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
-        } else if (onExitFullscreen != null) {
-            Row(
+            if (enabled) {
+                EmbeddedTrackpadHints(settingsState)
+            }
+            if (enabled && !wsReady) {
+                Text(
+                    text = if (embedded) "部分手势等待 WebSocket 连接后可用" else "部分手势需连接后可用",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = if (embedded) TextAlign.Start else TextAlign.Center,
+                )
+            }
+        }
+
+        // 左上角悬浮标题 / 全屏状态胶囊（不拦截触摸，整块角落仍可滑动）
+        if (embedded) {
+            Text(
+                text = "触控板",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.text3,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(36.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .align(Alignment.TopStart)
+                    .padding(start = 14.dp + headerStartPadding, top = 12.dp)
+                    .semantics { heading() },
+            )
+        } else if (onExitFullscreen != null) {
+            Surface(
+                shape = CircleShape,
+                color = colors.card.copy(alpha = 0.90f),
+                contentColor = colors.textSoft,
+                border = BorderStroke(1.dp, colors.line),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 12.dp, top = 10.dp),
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = colors.sunken,
-                    contentColor = colors.textSoft,
-                    border = BorderStroke(1.dp, colors.line),
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(if (enabled && wsReady) colors.ok else colors.dangerText),
-                        )
-                        Text(
-                            text = connectionLabel.ifBlank {
-                                if (enabled && wsReady) "WebSocket 已连接" else "连接中…"
-                            },
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.textSoft,
-                            maxLines = 1,
-                        )
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                Surface(
-                    onClick = onExitFullscreen,
-                    shape = CircleShape,
-                    color = colors.raised,
-                    contentColor = colors.text,
-                    border = BorderStroke(1.dp, colors.line),
-                    modifier = Modifier
-                        .height(34.dp)
-                        .semantics { contentDescription = "退出全屏" },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        CollapseGlyph(Modifier.size(13.dp), colors.textSoft)
-                        Text(
-                            text = "退出全屏",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.text,
-                        )
-                    }
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(if (enabled && wsReady) colors.ok else colors.dangerText),
+                    )
+                    Text(
+                        text = connectionLabel.ifBlank {
+                            if (enabled && wsReady) "WebSocket 已连接" else "连接中…"
+                        },
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textSoft,
+                        maxLines = 1,
+                    )
                 }
             }
         } else if (showHeader) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
+            Text(
+                text = "触控板",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.text3,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 14.dp, top = 12.dp)
+                    .semantics { heading() },
+            )
+        }
+
+        // 右上角悬浮全屏 / 退出全屏按钮
+        if (embedded && onExpand != null) {
+            Surface(
+                onClick = onExpand,
+                shape = CircleShape,
+                color = colors.card.copy(alpha = 0.92f),
+                contentColor = colors.text,
+                border = BorderStroke(1.dp, colors.line),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 10.dp + headerEndPadding, top = 8.dp)
+                    .height(30.dp)
+                    .semantics { contentDescription = "全屏触控板" },
             ) {
-                Column(Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    ExpandGlyph(Modifier.size(13.dp), colors.textSoft)
                     Text(
-                        text = "触控板",
-                        style = MaterialTheme.typography.titleLarge,
+                        text = "全屏",
+                        style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
+                        color = colors.textSoft,
+                    )
+                }
+            }
+        } else if (onExitFullscreen != null) {
+            Surface(
+                onClick = onExitFullscreen,
+                shape = CircleShape,
+                color = colors.card.copy(alpha = 0.92f),
+                contentColor = colors.text,
+                border = BorderStroke(1.dp, colors.line),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 10.dp, top = 8.dp)
+                    .height(34.dp)
+                    .semantics { contentDescription = "退出全屏" },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    CollapseGlyph(Modifier.size(13.dp), colors.textSoft)
+                    Text(
+                        text = "退出全屏",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.text,
                     )
                 }
             }
         }
 
-        // WebSocket 连接状态：连接中 / 已连接 / 断开（HTTP 回退，拖拽与缩放禁用）/ 重连。
-        // 嵌入模式连接正常时隐藏这一行，把高度留给触控区；断开 / 回退时仍然明确提示。
-        if (!wsReady || !enabled) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
+        // 底部悬浮状态条：仅在 WS 未就绪 / 断开或操作失败时出现，正常连接零占位
+        if (!wsReady || !enabled || !lastError.isNullOrBlank()) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(socketColor),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = socketText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = socketColor,
-                    modifier = Modifier.weight(1f),
-                )
-                if (enabled && socketState is InputSocketState.Disconnected) {
-                    TextButton(
-                        onClick = { socket.connect() },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                if (!wsReady || !enabled) {
+                    Surface(
+                        shape = CircleShape,
+                        color = colors.card.copy(alpha = 0.94f),
+                        border = BorderStroke(1.dp, colors.line),
                     ) {
-                        Text("立即重连", style = MaterialTheme.typography.labelMedium)
+                        Row(
+                            modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(socketColor),
+                            )
+                            Spacer(Modifier.width(7.dp))
+                            Text(
+                                text = socketText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = socketColor,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (enabled && socketState is InputSocketState.Disconnected) {
+                                TextButton(
+                                    onClick = { socket.connect() },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                ) {
+                                    Text("立即重连", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+                }
+                lastError?.takeIf { it.isNotBlank() }?.let { message ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = colors.card.copy(alpha = 0.94f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+                    ) {
+                        Text(
+                            text = "操作失败：$message",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
                     }
                 }
             }
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .heightIn(min = if (embedded) 120.dp else 240.dp)
-                .clip(padShape)
-                .background(colors.pad)
-                .border(1.dp, colors.padLine, padShape)
-                .then(
-                    if (enabled) {
-                        Modifier.pointerInput(sender, taps) {
-                            detectTrackpadGestures(
-                                sender = sender,
-                                taps = taps,
-                                settings = { latestSettings },
-                                onHaptic = onHaptic,
-                            )
-                        }
-                    } else {
-                        Modifier
-                    },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            val dotColor = colors.padDot
-            Spacer(
-                Modifier
-                    .matchParentSize()
-                    .drawWithCache {
-                        val step = if (embedded) 18.dp.toPx() else 20.dp.toPx()
-                        val strokeWidth = (if (embedded) 1.dp.toPx() else 1.1.dp.toPx()) * 2f
-                        val points = ArrayList<Offset>()
-                        var y = step / 2f
-                        while (y < size.height) {
-                            var x = step / 2f
-                            while (x < size.width) {
-                                points.add(Offset(x, y))
-                                x += step
-                            }
-                            y += step
-                        }
-                        onDrawBehind {
-                            drawPoints(
-                                points = points,
-                                pointMode = PointMode.Points,
-                                color = dotColor,
-                                strokeWidth = strokeWidth,
-                                cap = StrokeCap.Round,
-                            )
-                        }
-                    },
-            )
-            Column(
-                modifier = Modifier
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(if (embedded) 6.dp else 8.dp),
-            ) {
-                if (enabled) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_touch_app),
-                        contentDescription = null,
-                        tint = colors.text3,
-                        modifier = Modifier.size(30.dp),
-                    )
-                } else {
-                    Text(
-                        text = "未连接 Mac",
-                        style = if (embedded) {
-                            MaterialTheme.typography.titleSmall
-                        } else {
-                            MaterialTheme.typography.titleMedium
-                        },
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                if (enabled) {
-                    EmbeddedTrackpadHints(settingsState)
-                }
-                if (enabled && !wsReady) {
-                    Text(
-                        text = if (embedded) "部分手势等待 WebSocket 连接后可用" else "部分手势需连接后可用",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        textAlign = if (embedded) TextAlign.Start else TextAlign.Center,
-                    )
-                }
-            }
-        }
-
-        lastError?.takeIf { it.isNotBlank() }?.let { message ->
-            Text(
-                text = "操作失败：$message",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
         }
     }
 }

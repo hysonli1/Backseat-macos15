@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -21,6 +22,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.backseat.android.ui.theme.backseatColors
 
 /**
  * 取进程级 [InboxStore] 单例并记住它（供宿主在任意 Composable 里读队列数量、显示 [InboxBanner]）。
@@ -55,12 +57,14 @@ fun InboxBanner(
 ) {
     if (count <= 0) return
     val shape = RoundedCornerShape(14.dp)
+    val colors = MaterialTheme.backseatColors
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = shape,
-        color = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        tonalElevation = 1.dp,
+        color = colors.card,
+        contentColor = colors.text,
+        border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.28f)),
+        tonalElevation = 0.dp,
     ) {
         Row(
             modifier = Modifier
@@ -74,25 +78,22 @@ fun InboxBanner(
         ) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    "灵感收件箱 $count 条",
+                    "灵感收件箱 · $count 条待处理",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = colors.text,
                 )
                 Text(
-                    if (connected) "可以发送到 Mac 了" else "连上 Mac 后发送",
+                    if (connected) "仅本机暂存，随时查看或填入 Mac" else "已保存在本机，连上 Mac 后可按需填入",
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (connected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                    color = colors.text2,
                 )
             }
             Text(
                 "查看 ›",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.Medium,
+                color = colors.accent,
             )
         }
     }
@@ -107,5 +108,6 @@ fun InboxBanner(
     modifier: Modifier = Modifier,
 ) {
     val items by store.items.collectAsStateWithLifecycle()
-    InboxBanner(count = items.size, connected = connected, onClick = onClick, modifier = modifier)
+    val pendingCount = items.count { it.isPending }
+    InboxBanner(count = pendingCount, connected = connected, onClick = onClick, modifier = modifier)
 }

@@ -1,12 +1,6 @@
 package dev.backseat.android.feature.tablet
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import dev.backseat.android.ui.theme.RightSlideDrawerHost
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -122,67 +116,21 @@ internal fun TabletDrawerHost(
     val isChildOfSettings = fromSettings &&
         (destination == TabletDrawerDestination.MIC_TEST || destination == TabletDrawerDestination.PHRASES)
 
-    BackHandler(enabled = visible) {
-        if (isChildOfSettings) onBackToSettings() else onDismiss()
-    }
-
     val colors = MaterialTheme.backseatColors
-
     // 保留最近一次打开的目标，退出滑出动画期间不闪空内容。
     var lastDestination by remember { mutableStateOf(TabletDrawerDestination.SETTINGS) }
     if (destination != null) {
         lastDestination = destination
     }
     val active = destination ?: lastDestination
+    val desiredMax = if (active == TabletDrawerDestination.SETTINGS) 680.dp else 480.dp
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val screenMaxWidth = maxWidth
-        AnimatedVisibility(
-            visible = visible,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(160)),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.28f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onDismiss,
-                    ),
-            )
-        }
-
-        AnimatedVisibility(
-            visible = visible,
-            enter = slideInHorizontally(tween(220)) { it / 2 } + fadeIn(tween(180)),
-            exit = slideOutHorizontally(tween(180)) { it / 2 } + fadeOut(tween(140)),
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(12.dp),
-        ) {
-            val desiredMax = if (active == TabletDrawerDestination.SETTINGS) 680.dp else 480.dp
-            val drawerWidth = minOf(desiredMax, (screenMaxWidth - 24.dp).coerceAtLeast(280.dp))
-            val shape = RoundedCornerShape(22.dp)
-            Surface(
-                modifier = Modifier
-                    .width(drawerWidth)
-                    .fillMaxHeight()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
-                shape = shape,
-                color = colors.bg,
-                contentColor = colors.text,
-                shadowElevation = 18.dp,
-                border = BorderStroke(1.dp, colors.line.copy(alpha = 0.7f)),
-            ) {
+    RightSlideDrawerHost(
+        visible = visible,
+        maxDrawerWidth = desiredMax,
+        onDismiss = onDismiss,
+        onBack = if (isChildOfSettings) onBackToSettings else onDismiss,
+    ) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     TabletDrawerHeader(
                         destination = active,
@@ -256,7 +204,7 @@ internal fun TabletDrawerHost(
                                 )
                                 Spacer(Modifier.height(18.dp))
                                 Text(
-                                    text = "点击左侧遮罩空白区域或按系统返回键关闭抽屉。",
+                                    text = "向右滑动、点击左侧遮罩空白区域或按系统返回键关闭抽屉。",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colors.text3,
                                     modifier = Modifier.align(Alignment.CenterHorizontally),
@@ -282,8 +230,6 @@ internal fun TabletDrawerHost(
                         }
                     }
                 }
-            }
-        }
     }
 }
 

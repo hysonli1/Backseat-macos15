@@ -105,6 +105,7 @@ internal fun TabletHomeScreen(
     }
     val inboxStore = rememberInboxStore()
     val inboxItems by inboxStore.items.collectAsStateWithLifecycle()
+    val pendingInboxCount = remember(inboxItems) { inboxItems.count { it.isPending } }
     val talkGesture = rememberTalkGestureState()
     val feedback = rememberBackseatFeedback()
     val port = remember(state.port) { state.port.toIntOrNull() ?: 8787 }
@@ -129,7 +130,7 @@ internal fun TabletHomeScreen(
                 state = state,
                 isLandscape = isLandscape,
                 approvalCount = approvalCount,
-                inboxCount = inboxItems.size,
+                inboxCount = pendingInboxCount,
                 onSetRemote = vm::setRemote,
                 onOpenApprovals = { onOpenDrawer(TabletDrawerDestination.APPROVALS) },
                 onOpenInbox = { onOpenDrawer(TabletDrawerDestination.INBOX) },
@@ -207,9 +208,9 @@ internal fun TabletHomeScreen(
                                     state = state,
                                     currentTarget = currentTarget,
                                 )
-                                if (inboxItems.isNotEmpty()) {
+                                if (pendingInboxCount > 0) {
                                     InboxBanner(
-                                        count = inboxItems.size,
+                                        count = pendingInboxCount,
                                         connected = state.connected,
                                         onClick = { onOpenDrawer(TabletDrawerDestination.INBOX) },
                                     )
@@ -377,10 +378,10 @@ internal fun TabletHomeScreen(
             } else {
                 // 平板竖屏单页（777×1164dp）：淘汰旧左侧 5-Tab 栏，同屏触控板 + 短语 + 策略 2 按键 + 说话条。
                 HomeStatusCard(state = state, currentTarget = currentTarget)
-                if (inboxItems.isNotEmpty()) {
+                if (pendingInboxCount > 0) {
                     Spacer(Modifier.height(8.dp))
                     InboxBanner(
-                        count = inboxItems.size,
+                        count = pendingInboxCount,
                         connected = state.connected,
                         onClick = { onOpenDrawer(TabletDrawerDestination.INBOX) },
                     )
