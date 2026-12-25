@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,6 +49,9 @@ import kotlinx.coroutines.delay
  *
  * 只在 [TalkGestureState.pressed] 时显示；根节点没有任何 pointerInput，触摸事件会穿透到下面
  * 仍然持有手势的说话条，所以上滑取消、滑回来继续说话都不受影响。读屏语义也清空，避免重复播报。
+ *
+ * 遮罩根据可用高度自适应：竖屏用完整的大卡片、计时、取消圈和底部面板；横屏 TalkTab 等矮区域
+ * 用紧凑尺寸，避免取消圈和提示互相重叠。
  */
 @Composable
 internal fun RecordingOverlay(
@@ -76,28 +80,47 @@ private fun RecordingOverlayContent(gesture: TalkGestureState) {
         }
     }
 
-    val cardColor by animateColorAsState(
-        targetValue = if (cancelling) Color(0xFF3B3B3F) else colors.accentFill,
-        animationSpec = tween(180),
-        label = "recording-card-color",
-    )
-    val circleColor by animateColorAsState(
-        targetValue = if (cancelling) Color(0xFFE85D55) else Color(0xFF2B2B2F),
-        animationSpec = tween(180),
-        label = "recording-cancel-color",
-    )
-    val circleSize by animateDpAsState(
-        targetValue = if (cancelling) 92.dp else 76.dp,
-        animationSpec = tween(180),
-        label = "recording-cancel-size",
-    )
-
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.82f))
             .clearAndSetSemantics {},
     ) {
+        val compact = maxHeight < 520.dp
+        val cardWidth = if (compact) 176.dp else 230.dp
+        val cardPadding = if (compact) 10.dp else 24.dp
+        val waveformWidth = if (compact) 48.dp else 64.dp
+        val waveformHeight = if (compact) 30.dp else 48.dp
+        val timerSize = if (compact) 19.sp else 24.sp
+        val hintSize = if (compact) 11.sp else 14.sp
+        val hintPadding = if (compact) 8.dp else 16.dp
+        val circleIdle = if (compact) 56.dp else 76.dp
+        val circleArmed = if (compact) 68.dp else 92.dp
+        val cancelBottomPadding = if (compact) 8.dp else 40.dp
+        val cancelLabelSize = if (compact) 12.sp else 14.sp
+        val bottomTopPadding = if (compact) 4.dp else 10.dp
+        val bottomBottomPadding = if (compact) 8.dp else 24.dp
+        val micSize = if (compact) 16.dp else 22.dp
+        val bottomTitleSize = if (compact) 14.sp else 17.sp
+        val bottomHintSize = if (compact) 11.sp else 13.sp
+        val bottomSpacing = if (compact) 2.dp else 4.dp
+
+        val cardColor by animateColorAsState(
+            targetValue = if (cancelling) Color(0xFF3B3B3F) else colors.accentFill,
+            animationSpec = tween(180),
+            label = "recording-card-color",
+        )
+        val circleColor by animateColorAsState(
+            targetValue = if (cancelling) Color(0xFFE85D55) else Color(0xFF2B2B2F),
+            animationSpec = tween(180),
+            label = "recording-cancel-color",
+        )
+        val circleSize by animateDpAsState(
+            targetValue = if (cancelling) circleArmed else circleIdle,
+            animationSpec = tween(180),
+            label = "recording-cancel-size",
+        )
+
         Column(
             modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -106,40 +129,40 @@ private fun RecordingOverlayContent(gesture: TalkGestureState) {
 
             Column(
                 modifier = Modifier
-                    .width(230.dp)
-                    .clip(RoundedCornerShape(28.dp))
+                    .width(cardWidth)
+                    .clip(RoundedCornerShape(if (compact) 22.dp else 28.dp))
                     .background(cardColor)
-                    .padding(vertical = 24.dp),
+                    .padding(vertical = cardPadding),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 VoiceWaveform(
                     color = Color.White,
-                    modifier = Modifier.size(width = 64.dp, height = 48.dp),
+                    modifier = Modifier.size(width = waveformWidth, height = waveformHeight),
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(if (compact) 3.dp else 10.dp))
                 Text(
                     text = formatElapsed(elapsed),
                     color = Color.White,
-                    fontSize = 24.sp,
+                    fontSize = timerSize,
                     fontWeight = FontWeight.SemiBold,
                     fontFamily = FontFamily.Monospace,
                 )
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(if (compact) 6.dp else 16.dp))
             Text(
                 text = if (cancelling) "松开手指，取消并删掉这一轮的字" else "正在听，文字会进入电脑输入框",
                 color = Color(0xFFC9C9CF),
-                fontSize = 14.sp,
+                fontSize = hintSize,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 24.dp),
+                modifier = Modifier.padding(horizontal = hintPadding),
             )
 
             Spacer(Modifier.weight(1f))
 
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(bottom = 40.dp),
+                modifier = Modifier.padding(bottom = cancelBottomPadding),
             ) {
                 Box(
                     modifier = Modifier
@@ -153,18 +176,18 @@ private fun RecordingOverlayContent(gesture: TalkGestureState) {
                         modifier = Modifier.fillMaxSize(),
                         color = if (cancelling) Color.White else colors.accent,
                         trackColor = Color.Transparent,
-                        strokeWidth = 3.dp,
+                        strokeWidth = if (compact) 2.dp else 3.dp,
                     )
                     XGlyph(
                         color = if (cancelling) Color.White else Color(0xFFC9C9CF),
-                        modifier = Modifier.size(if (cancelling) 34.dp else 28.dp),
+                        modifier = Modifier.size(if (compact) 22.dp else if (cancelling) 34.dp else 28.dp),
                     )
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(if (compact) 3.dp else 10.dp))
                 Text(
                     text = if (cancelling) "松开 取消" else "上滑到这里取消",
                     color = if (cancelling) Color(0xFFFF8A80) else Color(0xFFD6D6DB),
-                    fontSize = 14.sp,
+                    fontSize = cancelLabelSize,
                     fontWeight = if (cancelling) FontWeight.SemiBold else FontWeight.Normal,
                 )
             }
@@ -176,28 +199,31 @@ private fun RecordingOverlayContent(gesture: TalkGestureState) {
                         brush = Brush.verticalGradient(
                             listOf(Color(0xFF3B3B3F), Color(0xFF2B2B2F)),
                         ),
-                        shape = RoundedCornerShape(topStart = 70.dp, topEnd = 70.dp),
+                        shape = RoundedCornerShape(
+                            topStart = if (compact) 40.dp else 70.dp,
+                            topEnd = if (compact) 40.dp else 70.dp,
+                        ),
                     )
                     .navigationBarsPadding()
-                    .padding(top = 10.dp, bottom = 24.dp),
+                    .padding(top = bottomTopPadding, bottom = bottomBottomPadding),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 MicGlyph(
                     color = colors.accent,
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(micSize),
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(if (compact) 2.dp else 8.dp))
                 Text(
                     text = if (cancelling) "手指在上方" else "松开 结束",
                     color = if (cancelling) Color(0xFF9A9AA2) else Color.White,
-                    fontSize = 17.sp,
+                    fontSize = bottomTitleSize,
                     fontWeight = FontWeight.Bold,
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(bottomSpacing))
                 Text(
                     text = if (cancelling) "滑回来继续说" else "文字进电脑输入框，点 ↑ 才发送",
                     color = Color(0xFF9A9AA2),
-                    fontSize = 13.sp,
+                    fontSize = bottomHintSize,
                     textAlign = TextAlign.Center,
                 )
             }

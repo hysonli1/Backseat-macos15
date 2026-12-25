@@ -196,7 +196,13 @@ fun VoiceModeScreen(
             delay(2_000)
         }
     }
-    val previewText = if (macInputReadable) macText.orEmpty() else null
+    // DSH NEXT 清空后 contenteditable 仍可能返回一个换行；把纯空白视为空输入框，
+    // 否则「清空 / 发送」会一直可用，预览也不会显示「空的」。
+    val previewText = if (macInputReadable) {
+        macText.orEmpty().let { if (it.isBlank()) "" else it }
+    } else {
+        null
+    }
     val hasText = hasDraft || !(previewText ?: "").isEmpty()
 
     // 整个页面共用一个手势状态：大按钮驱动它，上方取消区读取它。

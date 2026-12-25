@@ -412,3 +412,11 @@ apps/android/app/src/main/java/dev/backseat/android/
 - **调整**（`feature/voicemode/VoiceModeScreen.kt`）：窄屏大按钮高度比例从 `0.52` 降到 `0.36`，并限制在 `220..300dp`（高屏手机封顶 300dp）；宽屏按钮从「占满右列高、宽上限 560dp」改为居中、最大 `420dp × 300dp`。按钮内容、上滑取消区、清空/发送按钮、手势逻辑不变。
 - **真机验证**：手机 1220×2712 / 480dpi，VoiceMode 按钮 bounds `[48,1776][1172,2676]`（900px = 300dp）；按住截图 `/private/tmp/voice-resized-hold.png` 正常显示波形、计时、上滑取消区；上滑 150dp 后进入红色取消态 `/private/tmp/voice-resized-cancel.png`，松手回到 idle（content-desc「按住说话」），未向 Mac 发送。普通按住松手也正常回到 idle。
 - **备注**：预览卡片用 `weight(1f)` 吃掉按钮缩小后多出的高度，空输入框时显得较大；本次未改。未验证通知动作、宽屏/平板最新 UI；Mac 输入框「清空/发送」仍未真机点击验证（当前输入为空）。
+
+
+### 第二十波 VoiceMode 清空实测 + 录音遮罩高度自适应（2026-12-25 13:52）
+
+- **VoiceMode「清空」实测**：通过 Mac `/api/prompt`（submit=false）插入「清空按钮测试」→ VoiceMode 预览卡显示；点「← 清空」（ADB 第一次 tap 丢失，第二次生效）→ Mac 日志 `同步输入框（0 字），光标在输入框`，预览卡恢复「空的」。发现 DSH NEXT contenteditable 清空后 `/api/input` 会返回一个换行 `\n`；`VoiceModeScreen` 的 `previewText` 现在把纯空白归一为空串，避免清空后「清空 / 发送」一直可用、预览不显示「空的」。
+- **横屏发现的问题**：在手机横屏（仅用于宽屏回归）测试宽屏 `TalkTab` 时，录音遮罩内容高度不足，取消圈和提示重叠。`RecordingOverlay` 改为 `BoxWithConstraints` 自适应：`maxHeight < 520dp` 使用紧凑尺寸（176dp 卡片、56/68dp 取消圈、较小字体和间距），竖屏保持原大布局。竖屏复测截图 `/private/tmp/portrait-overlay-final.png` 正常。
+- **用户决定**：手机不考虑横屏，横屏/平板适配等连接平板后再做。手机已恢复原旋转设置（accelerometer_rotation=0, user_rotation=0），竖屏 compact 主屏正常。
+- **仍未验证**：通知内联动作真实点击、后台/息屏按住说话、平板横屏/宽屏、VoiceMode「发送 →」（会向 Mac 前台 DSH NEXT 真正回车，暂未向当前会话发测试消息）。
