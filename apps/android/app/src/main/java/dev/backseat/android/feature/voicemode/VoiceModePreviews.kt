@@ -163,8 +163,8 @@ private fun VoiceModeWidePreview() {
 }
 
 /**
- * 手势进行中的视觉（不经过真实触摸，直接组合纯视觉组件）：
- * 从上到下是 上滑进度 62% 的取消区 → 录音中的大按钮（计时 0:07）→ 已进入取消区的取消区 → 取消态大按钮。
+ * 手势进行中的按钮视觉（不经过真实触摸，直接组合纯视觉组件）：
+ * 录音中的大按钮（计时 0:07）→ 取消态大按钮。
  */
 @Preview(name = "语音手势态 · 深色", showBackground = true, widthDp = 390, heightDp = 860)
 @Composable
@@ -189,13 +189,6 @@ private fun VoiceModeGestureVisuals(dark: Boolean) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            VoiceCancelZoneVisual(
-                armed = false,
-                progress = 0.62f,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(0.85f),
-            )
             VoiceTalkButtonVisual(
                 visual = VoiceButtonVisual.Holding,
                 elapsedSeconds = 7,
@@ -203,13 +196,6 @@ private fun VoiceModeGestureVisuals(dark: Boolean) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1.3f),
-            )
-            VoiceCancelZoneVisual(
-                armed = true,
-                progress = 1f,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(0.85f),
             )
             VoiceTalkButtonVisual(
                 visual = VoiceButtonVisual.CancelArmed,

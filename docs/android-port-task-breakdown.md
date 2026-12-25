@@ -583,3 +583,12 @@ apps/android/app/src/main/java/dev/backseat/android/
 - **收件箱精简**：删除标题副标题、已连接提示、输入框 placeholder、空态长句、全部发送说明、隐私长段落、语音引擎说明、单条未连接提示；离线提示改「离线，连上 Mac 后发送」，label 改「记一条灵感」，空态「暂无内容」，权限提示「需要麦克风权限」；成功提示缩短。紧凑子页隐藏重复的「灵感收件箱」标题。
 - **Mac 输入框精简**：删除空输入/未写入/刷新/连接说明提示、底部整段操作说明（含 MainActivity 里的版本）、重复读取 notice；只保留不可读警告「当前 App 读不到输入框，仍可写入或发送」和连接不可用短提示；placeholder 改「输入要写入 Mac 的文字」，支持文本「N 字 · 未写入」，按钮「写入编辑」→「仅写入」；紧凑子页传 `title=""` 隐藏重复标题。
 - 真机截图：`/private/tmp/inbox-clean2.png`、`/private/tmp/mac-input-clean3.png`；单测通过。
+
+
+### 第三十七波 Android 收尾清理（2026-12-25 15:56）
+
+- 清理死代码：移除已被替换的 `VoiceCancelZoneVisual` 及其预览、`TrackpadScreen` 的 `socketStatusText` / `lastStatus` 与未使用按钮 imports、`MacInputSyncPanel` 的重复读取 notice / 多余提示；修正「所有按键」选中态的边框颜色/圆角（accentFill + 10dp）。
+- 修复 lint 错误：`QuickSettingsTileService` 在 API 34+ 使用 PendingIntent 重载，旧 Intent 分支已有 API guard，加 `@SuppressLint("StartActivityAndCollapseDeprecated")` 说明；`./gradlew :app:lintDebug` 通过（仅剩非阻塞 warning）。
+- 修复冒烟脚本：`main_ready` 支持紧凑手机单页（`compact_home_ready`）；全屏触控板步骤改为点击 `content-desc="全屏触控板"`、等待返回按钮出现，匹配精简后的全屏页。`--skip-install --walk-tabs` 通过。
+- 最终验证：`:app:assembleDebug`、`:app:testDebugUnitTest`、`:app:lintDebug`、smoke 全通过；测试后已清空 Mac 输入框。
+- 剪贴板说明（非 bug）：Mac `Keyboard.paste` 为可靠输入中文/多行文字临时使用剪贴板 + Cmd+V，约 1 秒后恢复原内容；用户若在 1 秒内复制新内容，不会覆盖新内容。

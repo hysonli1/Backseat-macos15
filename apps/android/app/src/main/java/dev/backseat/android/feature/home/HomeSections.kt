@@ -313,7 +313,11 @@ internal fun HomeKeysSection(
                         .height(44.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (showAllKeys) colors.accentFill else colors.key)
-                        .border(1.dp, colors.raisedLine, RoundedCornerShape(12.dp))
+                        .border(
+                            1.dp,
+                            if (showAllKeys) colors.accentFill else colors.raisedLine,
+                            RoundedCornerShape(10.dp),
+                        )
                         .combinedClickable(
                             enabled = enabled,
                             role = Role.Button,

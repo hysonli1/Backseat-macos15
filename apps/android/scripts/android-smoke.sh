@@ -439,7 +439,9 @@ connection_status_present() {
 }
 
 main_ready() {
-    has_all_tabs || return 1
+    if ! has_all_tabs && ! compact_home_ready; then
+        return 1
+    fi
     if [[ "$SKIP_LAUNCH" -eq 1 ]]; then
         # 不重启时 App 可能停在任意 tab，只要求主导航结构完整。
         return 0
@@ -659,7 +661,7 @@ walk_compact_home() {
     walk_compact_page "收件箱" 'text="(灵感收件箱|添加文本|发送全部)"' || failures=$((failures + 1))
     walk_compact_page "Mac 输入框" 'text="(写入编辑|刷新|清空)"' || failures=$((failures + 1))
     walk_compact_page "设置" 'text="(外观|触控与反馈|目标 App|解除配对)"' || failures=$((failures + 1))
-    walk_compact_page "全屏" 'text="(当前设置|手势：|WebSocket 已连接)' || failures=$((failures + 1))
+    walk_compact_page "全屏触控板" 'content-desc="返回"' || failures=$((failures + 1))
     if [[ "$failures" -ne 0 ]]; then
         err "手机单页入口遍历有 $failures 个步骤失败。"
         return 1

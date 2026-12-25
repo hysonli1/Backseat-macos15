@@ -1,6 +1,5 @@
 package dev.backseat.android.feature.trackpad
 
-import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,10 +18,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -121,7 +118,6 @@ fun TrackpadScreen(
     }
 
     // 连接参数变化时重置状态（旧 sender/socket 会在 DisposableEffect 里被关闭）。
-    var lastStatus by remember(api, host, port, token) { mutableStateOf("就绪") }
     var lastError by remember(api, host, port, token) { mutableStateOf<String?>(null) }
 
     val enabled = host.isNotBlank() && token.isNotBlank()
@@ -136,8 +132,7 @@ fun TrackpadScreen(
             token = token,
             socket = socket,
             scope = scope,
-            onStatus = { status ->
-                lastStatus = status
+            onStatus = {
                 lastError = null
             },
             onError = { message -> lastError = message },

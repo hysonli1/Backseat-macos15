@@ -9,7 +9,7 @@ Android 版 `apps/Phone/VoiceMode.swift`：一屏只有一个核心动作「按�
 | 文件 | 内容 |
 |---|---|
 | `VoiceModeScreen.kt` | 公开入口 `VoiceModeScreen`；窄屏 / 宽屏布局、顶部状态、`Modifier.talkGesture` 接线、触觉与无障碍语义 |
-| `VoiceModePanels.kt` | 大按钮上方内容区：发送中/外部录音中、常驻的「电脑输入框」预览卡（读取失败/空/不可读/错误提示）；`VoiceCancelZoneVisual` 仅保留给预览/历史组件 |
+| `VoiceModePanels.kt` | 大按钮上方内容区：发送中/外部录音中、常驻的「电脑输入框」预览卡（读取失败/空/不可读/错误提示） |
 | `VoiceModeVisuals.kt` | 大按钮各视觉状态、自绘图标（麦克风 / ✕ / ✓ / 返回）、录音波形、徽标、虚线圆角框、`formatElapsed` |
 | `VoiceModePreviews.kt` | 8 个 `@Preview`（浅色待机、深色已发送、错误、未连接、未授权、平板宽屏、深浅手势态），不访问网络 |
 
@@ -41,7 +41,7 @@ fun VoiceModeScreen(
 )
 ```
 
-其余 `internal`：`VoiceButtonVisual`、`VoiceTalkButtonVisual`、`VoiceCancelZoneVisual`、`VoiceInfoPanel`、`formatElapsed` 等仅用于本 feature 与预览。
+其余 `internal`：`VoiceButtonVisual`、`VoiceTalkButtonVisual`、`VoiceInfoPanel`、`formatElapsed` 等仅用于本 feature 与预览。
 
 ## 接法（Lead 在 MainActivity / 新壳里接）
 

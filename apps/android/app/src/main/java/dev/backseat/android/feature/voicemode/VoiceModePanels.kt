@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,18 +33,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.backseat.android.feature.talk.TalkGestureState
 import dev.backseat.android.ui.theme.backseatColors
-import kotlin.math.roundToInt
 
 /**
- * 大按钮上方那 1/3 的内容区：
- * - 手指按住时 → 上滑取消区（实时进度 / 取消确认）；
+ * 大按钮上方的输入框预览区：
  * - 松手后还在发送 → 发送中卡片；
  * - recording 由外部触发（手指不在按钮上）→ 录音中卡片；
- * - 其余 → 最近一次反馈（已发送文字 / 错误 / 已取消 / 使用提示）。
+ * - 其余（包括按住录音中）→ 常驻的电脑输入框预览卡，实时刷新。
  *
- * 只读 [gesture] 的状态，不改它；真正的开始 / 结束回调都在 [VoiceModeScreen] 的按钮上。
+ * 真正的开始 / 结束回调都在 [VoiceModeScreen] 的按钮上。
  */
 @Composable
 internal fun VoiceInfoPanel(
@@ -148,89 +144,6 @@ internal fun VoiceInputPreviewCard(
     }
 }
 
-/**
- * 上滑取消区（纯视觉，可预览）。
- *
- * [progress] 来自 `TalkGestureState.cancelProgress`（0..1）；到 1 或 [armed] 为 true 时
- * 整块变成危险色并显示「松开 取消」。未进入取消区时画虚线圆角框 + 进度条 + 百分比，
- * 让「还要上滑多少」一眼可见。
- */
-@Composable
-internal fun VoiceCancelZoneVisual(
-    armed: Boolean,
-    progress: Float,
-    modifier: Modifier = Modifier,
-) {
-    val colors = MaterialTheme.backseatColors
-    val shape = RoundedCornerShape(24.dp)
-    val clamped = progress.coerceIn(0f, 1f)
-
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(if (armed) colors.dangerBg else colors.card)
-            .then(
-                if (armed) {
-                    Modifier.border(1.5.dp, colors.dangerText.copy(alpha = 0.45f), shape)
-                } else {
-                    Modifier.dashedBorder(
-                        color = colors.raisedLine,
-                        strokeWidth = 1.5.dp,
-                        radius = 24.dp,
-                    )
-                },
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(if (armed) 56.dp else 48.dp)
-                    .clip(CircleShape)
-                    .background(if (armed) colors.dangerText else colors.raised),
-                contentAlignment = Alignment.Center,
-            ) {
-                XGlyph(
-                    color = if (armed) Color.White else colors.textSoft,
-                    modifier = Modifier.size(if (armed) 22.dp else 19.dp),
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = if (armed) "松开 取消" else "上滑到这里取消",
-                color = if (armed) colors.dangerText else colors.textSoft,
-                fontSize = if (armed) 20.sp else 16.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-            )
-            if (armed) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "滑回按钮可以继续说话",
-                    color = colors.text2,
-                    fontSize = 13.sp,
-                    textAlign = TextAlign.Center,
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            LinearProgressIndicator(
-                progress = { clamped },
-                modifier = Modifier
-                    .fillMaxWidth(0.8f)
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(50)),
-                color = if (armed) colors.dangerText else colors.accent,
-                trackColor = if (armed) Color.White.copy(alpha = 0.35f) else colors.raised,
-            )
-        }
-    }
-}
 
 /** 松手后的「正在发送…」或外部开始录音时的「正在说话…」卡片。 */
 @Composable

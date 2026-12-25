@@ -1,5 +1,6 @@
 package dev.backseat.android.feature.notifications
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
 import android.graphics.drawable.Icon
@@ -59,6 +60,7 @@ class QuickSettingsTileService : TileService() {
         tile.updateTile()
     }
 
+    @SuppressLint("StartActivityAndCollapseDeprecated")
     private fun openBackseat() {
         val intent = Intent(this, MainActivity::class.java).apply {
             addFlags(
