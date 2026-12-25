@@ -49,12 +49,14 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import dev.backseat.android.AppUiState
 import dev.backseat.android.feature.keys.AllKeysPanel
@@ -284,6 +286,8 @@ internal fun HomeKeysSection(
     var showAllKeys by rememberSaveable { mutableStateOf(false) }
     var showFullKeys by rememberSaveable { mutableStateOf(false) }
     val colors = MaterialTheme.backseatColors
+    val haptic = LocalHapticFeedback.current
+    val tapHaptic = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -293,7 +297,10 @@ internal fun HomeKeysSection(
                 CompactKeyCap(
                     kind = kind,
                     enabled = enabled,
-                    onClick = { kind.action.dispatch(onKey = onKey, onText = onText) },
+                    onClick = {
+                        tapHaptic()
+                        kind.action.dispatch(onKey = onKey, onText = onText)
+                    },
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -310,8 +317,12 @@ internal fun HomeKeysSection(
                             role = Role.Button,
                             onClickLabel = "展开所有按键",
                             onLongClickLabel = "打开完整按键表",
-                            onClick = { showAllKeys = !showAllKeys },
+                            onClick = {
+                                tapHaptic()
+                                showAllKeys = !showAllKeys
+                            },
                             onLongClick = {
+                                tapHaptic()
                                 showAllKeys = false
                                 showFullKeys = true
                             },

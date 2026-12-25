@@ -70,24 +70,24 @@ private val VoiceModeWideBreakpoint = 600.dp
  * 之前 0.52 会让按钮在手机上接近半屏，按住时过于压迫、也容易误触底部「清空 / 发送」；
  * 降到 0.36，并配合 [CompactButtonMaxHeight] 给输入框预览和取消区留出空间。
  */
-private const val CompactButtonHeightFraction = 0.36f
+private const val CompactButtonHeightFraction = 0.24f
 
 /** 窄屏大按钮的最大高度：高屏手机上不再继续长成半屏。 */
-private val CompactButtonMaxHeight = 300.dp
+private val CompactButtonMaxHeight = 200.dp
 
 /** 窄屏大按钮的最小高度：矮屏手机仍保证按住区域。 */
-private val CompactButtonMinHeight = 220.dp
+private val CompactButtonMinHeight = 160.dp
 
 /** 宽屏下按钮最大尺寸（再大就居中留白，避免平板上出现巨型按钮）。 */
 private val WideButtonMaxWidth = 420.dp
-private val WideButtonMaxHeight = 300.dp
+private val WideButtonMaxHeight = 220.dp
 
 /**
  * Backseat「极致语音模式」全屏页面（Android 版 iOS `apps/Phone/VoiceMode.swift`）。
  *
  * 一屏只有一个核心动作：**按住大按钮说话**。
- * - 按住：麦克风开始收音，下方大按钮变成录音面板（波形 +「松开 结束」+ 计时）；
- * - 上滑超过 `TalkCancelThreshold`（150dp）：上方内容区变成红色「松开 取消」；滑回按钮会恢复；
+ * - 按住：麦克风开始收音，下方大按钮变成录音面板（波形 +「松开 结束」+ 计时）；上方输入框预览保持可见并实时刷新；
+ * - 上滑超过 `TalkCancelThreshold`（150dp）：大按钮本身变成红色「松开 取消」；滑回按钮会恢复；不再用顶部取消区遮挡输入框；
  * - 松手：在取消区 → `onCancelTalk()`；否则 → `onStopTalk()`；同一手势只会回调一次
  *   （由 `Modifier.talkGesture` / `detectTalkGesture` 的 `finish` 守卫保证）；
  * - 松手后 `recording == true` 且 status 进入「收尾 / 发送中」→ 显示「正在发送…」；
@@ -97,7 +97,7 @@ private val WideButtonMaxHeight = 300.dp
  *
  * 布局：
  * - 宽 >= 600dp：顶部状态栏 + 左信息区 / 右大按钮（按钮居中，最大 420dp × 300dp）；
- * - 窄屏：顶部状态栏 + 中部信息/取消区 + 底部大按钮（高 = 可用高度 × 0.36，220..300dp）。
+ * - 窄屏：顶部状态栏 + 中部输入框预览 + 底部大按钮（高 = 可用高度 × 0.24，160..200dp）。
  *
  * 主题：全部取 `MaterialTheme.backseatColors` / `MaterialTheme.colorScheme`，深色浅色都可读；
  * 不直接调用网络 / ViewModel，状态与回调全部由外部传入。
@@ -177,14 +177,14 @@ fun VoiceModeScreen(
 ) {
     val colors = MaterialTheme.backseatColors
 
-    // 电脑输入框预览：和 iOS VoiceModeView 一样，进入/空闲时读一次，之后每 2 秒刷新；说话时不读。
+    // 电脑输入框预览：空闲时每 2 秒刷新；录音中缩短到 500ms，按住说话时也能实时看到上屏文字。
     // null = 当前 App 读不出输入框（终端等）；空串 = 空的输入框。
     var macText by remember(host, port, token) { mutableStateOf<String?>("") }
     var macInputReadable by remember(host, port, token) { mutableStateOf(true) }
     var inputRefreshTick by remember { mutableIntStateOf(0) }
     LaunchedEffect(api, host, port, token, connected, recording, inputRefreshTick) {
         val client = api
-        if (client == null || !connected || recording || token.isBlank()) return@LaunchedEffect
+        if (client == null || !connected || token.isBlank()) return@LaunchedEffect
         while (isActive) {
             try {
                 val r = client.input(host, port, token)
@@ -193,7 +193,7 @@ fun VoiceModeScreen(
             } catch (_: Exception) {
                 // 请求失败不算「读不出来」，保留上一次读到的内容。
             }
-            delay(2_000)
+            delay(if (recording) 500L else 2_000L)
         }
     }
     // DSH NEXT 清空后 contenteditable 仍可能返回一个换行；把纯空白视为空输入框，
@@ -248,7 +248,6 @@ fun VoiceModeScreen(
                             .padding(end = 10.dp),
                     ) {
                         VoiceInfoPanel(
-                            gesture = gesture,
                             finishing = finishing,
                             externalRecording = externalRecording,
                             connected = connected,
@@ -318,7 +317,6 @@ fun VoiceModeScreen(
                 )
                 Spacer(Modifier.height(10.dp))
                 VoiceInfoPanel(
-                    gesture = gesture,
                     finishing = finishing,
                     externalRecording = externalRecording,
                     connected = connected,

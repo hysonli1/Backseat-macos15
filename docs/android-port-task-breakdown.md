@@ -551,3 +551,17 @@ apps/android/app/src/main/java/dev/backseat/android/
 - 对齐 iOS `hand.point.up.left`：移除触控区「在此滑动」文字，连接时显示 30dp 手指点击图标；新增 `res/drawable/ic_touch_app.xml`（Material touch_app 矢量，Compose Icon 用 text3 / onSurfaceVariant tint）。
 - 未连接 Mac 时仍显示「未连接 Mac」文字；四行手势速查表保留，居中块内左对齐。
 - 真机截图 `/private/tmp/home-touch-icon.png`；`assembleDebug` + 单测通过。
+
+
+### 第三十四波 工具栏震动 / 橙色高亮 / 全屏触控板精简 / 设置值右对齐 / VoiceMode 重排（2026-12-25 15:19）
+
+- **工具键震动**：`HomeKeysSection` 的 4 个键 + 所有按键（更多）按钮点击加 `HapticFeedbackType.LongPress`；主屏清空/发送圆钮也加。最初用 `TextHandleMove` 在真机未记录到震动，改用 LongPress 后 `dumpsys vibrator_manager` 出现 15:16:35 / 15:17:10 的 `dev.backseat.android` 触摸震动。
+- **“更多”橙色高亮**：修正键盘按钮选中态圆角（12→10dp）和边框颜色（选中时同 accentFill，不再留灰色描边），真机截图 `/private/tmp/more-toolbar-fixed2.png`。
+- **全屏触控板**：移除左右键按钮、最近操作 / 当前设置 / 长手势说明 / 顶部说明和 host 技术文字；WebSocket 状态仅未就绪或断开时显示（compact 文案）；主屏与全屏统一使用手指图标 + 四行速查表。真机截图 `/private/tmp/trackpad-fullscreen-clean.png`。
+- **设置值右对齐**：`IosSettingsRow` 的 value `weight(1.35f, fill=false)` 改为 `weight(1.35f)`，值文本 `TextAlign.End` 真正贴到 chevron 前；真机截图 `/private/tmp/settings-right-aligned.png`。
+- **VoiceMode 重排**：
+  - 大按钮：窄屏 36% / 220..300dp → **24% / 160..200dp**；宽屏最大高 300→220dp。
+  - 顶部 `VoiceInfoPanel` 不再在按住时切换为取消区；输入框预览常驻。
+  - 输入框轮询去掉 `recording` 跳过，录音中 500ms 刷新（空闲 2s）；真机按住时通过 Mac POST `/api/input` 写入「实时预览测试」，预览卡在按住状态下实时显示，截图 `/private/tmp/voicemode-live-preview.png`。
+  - 取消提示改由大按钮自身状态显示（「上滑取消」→ 红底「松开 取消」），不再挡住顶部输入文字。
+- 单测通过。

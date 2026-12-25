@@ -84,8 +84,8 @@ import java.util.Locale
  * 中间触控区用 weight 撑满剩余高度，最小 240dp。
  *
  * 嵌入模式（[embedded] = true，供 compact 手机主屏的单页卡片使用）：只换外观与信息密度——
- * 自绘卡片底（[backseatColors] 的 card/pad）、顶部「触控板 + 全屏」小标题行、精简手势提示、
- * 隐藏地址 / 当前设置 / 长说明；WebSocket 通道、设置读取、手势与按钮回调完全复用同一套实现。
+ * 自绘卡片底（[backseatColors] 的 card/pad）、顶部「触控板 + 全屏」小标题行、手指图标 + 四行手势速查、
+ * 隐藏地址 / 当前设置 / 长说明；全屏触控板同样使用四行速查表，不再提供左右键按钮。WebSocket 通道、设置读取与手势回调复用同一套实现。
  * 宿主必须给嵌入模式一个有界高度（例如 `Modifier.fillMaxWidth().height(364.dp)`），
  * 且该高度在 `verticalScroll` 里也应显式传入，避免触控区 `weight` 拿到无限高度。
  * [showHeader] = false 仅给「全屏触控板」子页用：此时由宿主自己画返回栏 / 标题，其余与默认全屏一致。
@@ -160,12 +160,8 @@ fun TrackpadScreen(
 
     val colors = MaterialTheme.backseatColors
     val padShape = RoundedCornerShape(if (embedded) 16.dp else 24.dp)
-    val socketText = remember(socketState, port, enabled, embedded) {
-        if (embedded) {
-            compactSocketStatusText(socketState, port, enabled)
-        } else {
-            socketStatusText(socketState, port, enabled)
-        }
+    val socketText = remember(socketState, port, enabled) {
+        compactSocketStatusText(socketState, port, enabled)
     }
     val socketColor = when {
         !enabled -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -244,26 +240,13 @@ fun TrackpadScreen(
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    Text(
-                        text = "单指移动 · 轻点单击 · 长按拖拽 · 双指滚动/捏合 · 双指轻点右键 · 三/四指轻扫",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (enabled) {
-                    Text(
-                        text = "$host:$port · ws:${InputSocketProtocol.socketPort(port)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 8.dp, bottom = 2.dp),
-                    )
                 }
             }
         }
 
         // WebSocket 连接状态：连接中 / 已连接 / 断开（HTTP 回退，拖拽与缩放禁用）/ 重连。
         // 嵌入模式连接正常时隐藏这一行，把高度留给触控区；断开 / 回退时仍然明确提示。
-        if (!embedded || !wsReady || !enabled) {
+        if (!wsReady || !enabled) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -361,27 +344,12 @@ fun TrackpadScreen(
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
-                if (embedded) {
-                    if (enabled) {
-                        EmbeddedTrackpadHints(settingsState)
-                    }
-                } else {
-                    val hintText = padHintText(false, enabled, wsReady, settingsState)
-                    Text(
-                        text = hintText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        lineHeight = 22.sp,
-                    )
+                if (enabled) {
+                    EmbeddedTrackpadHints(settingsState)
                 }
                 if (enabled && !wsReady) {
                     Text(
-                        text = if (embedded) {
-                            "拖拽 / 缩放 / 打开 App 等待 WebSocket 连接后可用"
-                        } else {
-                            "按住拖拽 / 捏合缩放 / 惯性 / 打开 App：等待 WebSocket 连接后可用\n三/四指快捷键仍可走 HTTP 回退"
-                        },
+                        text = if (embedded) "部分手势等待 WebSocket 连接后可用" else "部分手势需连接后可用",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         textAlign = if (embedded) TextAlign.Start else TextAlign.Center,
@@ -390,87 +358,12 @@ fun TrackpadScreen(
             }
         }
 
-        if (!embedded) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = if (enabled) "最近操作：$lastStatus" else "未连接 Mac，无法操作",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                lastError?.let { message ->
-                    Text(
-                        text = "操作失败：$message",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                Text(
-                    text = "当前设置：鼠标灵敏度 ${formatSensitivity(settingsState.mouseSensitivity)}× · " +
-                        "滚动灵敏度 ${formatSensitivity(settingsState.scrollSensitivity)}× · " +
-                        "触觉反馈${if (settingsState.hapticEnabled) "已开启" else "已关闭"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                FilledTonalButton(
-                    onClick = {
-                        val state = taps.next(SystemClock.uptimeMillis())
-                        sender.click(right = false, state = state)
-                        if (latestSettings.hapticEnabled) onHaptic(TrackpadHaptic.TAP)
-                    },
-                    enabled = enabled,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(60.dp),
-                ) {
-                    Text(
-                        text = "左键",
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-                OutlinedButton(
-                    onClick = {
-                        taps.reset()
-                        sender.click(right = true, state = 1)
-                        if (latestSettings.hapticEnabled) onHaptic(TrackpadHaptic.TAP)
-                    },
-                    enabled = enabled,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(60.dp),
-                ) {
-                    Text(
-                        text = "右键",
-                        fontSize = 17.sp,
-                    )
-                }
-            }
-
+        lastError?.takeIf { it.isNotBlank() }?.let { message ->
             Text(
-                text = "手势：长按 0.45 秒后移动 = 拖拽；两指滑动 = 滚动（WS 下松手带惯性）；" +
-                    "两指捏合 = 缩放（张开放大）；双指轻点 = 右键；三指 / 四指轻扫按上方设置触发（默认三指切换桌面，四指关闭）。" +
-                    "WebSocket 断开时自动回退 HTTP（仅移动 / 滚动 / 点击 / 三、四指快捷键），拖拽、缩放、惯性、打开 App 禁用。",
+                text = "操作失败：$message",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.error,
             )
-        } else {
-            // 嵌入主屏时对齐 iOS：卡片里只留标题 + 整块触控区；左右键/最近操作在全屏触控板里。
-            lastError?.takeIf { it.isNotBlank() }?.let { message ->
-                Text(
-                    text = "操作失败：$message",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
         }
     }
 }
@@ -499,7 +392,7 @@ private fun ExpandGlyph(modifier: Modifier = Modifier, color: androidx.compose.u
     }
 }
 
-/** 嵌入模式下的 WebSocket 状态一句话（比全屏页精简，不抢触控区高度）。 */
+/** 触控板 WebSocket 状态一句话（只在未就绪 / 断开时显示，不抢触控区高度）。 */
 private fun compactSocketStatusText(state: InputSocketState, httpPort: Int, enabled: Boolean): String {
     if (!enabled) return "未连接 Mac · WebSocket 不可用"
     return when (state) {
@@ -516,8 +409,8 @@ private fun compactSocketStatusText(state: InputSocketState, httpPort: Int, enab
 
 
 /**
- * 主屏内嵌触控板的手势速查表（方案 A）：按手指数四行、左对齐、固定标签列。
- * 手势名称用更淡的 text3，功能文字用 text2；全屏触控板仍使用 [padHintText] 的详细说明。
+ * 触控板手势速查表（方案 A）：按手指数四行、左对齐、固定标签列；主屏和全屏共用。
+ * 手势名称用更淡的 text3，功能文字用 text2。
  */
 @Composable
 private fun EmbeddedTrackpadHints(
@@ -555,22 +448,6 @@ private fun EmbeddedTrackpadHints(
     }
 }
 
-/** 全屏触控板的详细手势说明（主屏嵌入卡片用 [EmbeddedTrackpadHints]）。 */
-private fun padHintText(
-    embedded: Boolean,
-    enabled: Boolean,
-    wsReady: Boolean,
-    settings: AppSettingsState,
-): String {
-    if (!enabled) return "先配对并连接 Mac，再使用触控板"
-    return if (wsReady) {
-        "单指移动指针，轻点单击\n按住 0.45 秒后拖动 = 拖拽\n两指滑动滚动，捏合缩放\n两指轻点 = 右键\n" +
-            "三指轻扫：${settings.threeFingerAction.label}\n四指轻扫：${settings.fourFingerAction.label}"
-    } else {
-        "单指移动 / 单击、双指滚动、双指轻点右键\n当前走 HTTP 回退（延迟略高）\n" +
-            "三指轻扫：${settings.threeFingerAction.label}\n四指轻扫：${settings.fourFingerAction.label}"
-    }
-}
 
 /** 触控板界面的设置快照：真实运行时来自 AppSettings.state（设置变化实时重组），Preview 用默认值避免依赖存储。 */
 @Composable

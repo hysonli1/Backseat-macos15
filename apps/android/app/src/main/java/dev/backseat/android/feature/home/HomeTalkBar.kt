@@ -156,7 +156,10 @@ internal fun HomeTalkBar(
                     background = colors.dangerBg,
                     content = colors.dangerText,
                     enabled = state.connected,
-                    onClick = onClearInput,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onClearInput()
+                    },
                 ) {
                     XGlyph(color = colors.dangerText, modifier = Modifier.size(22.dp))
                 }
@@ -199,7 +202,10 @@ internal fun HomeTalkBar(
                     background = colors.ok,
                     content = Color.White,
                     enabled = state.connected,
-                    onClick = onSendInput,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onSendInput()
+                    },
                 ) {
                     Text("↑", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
                 }

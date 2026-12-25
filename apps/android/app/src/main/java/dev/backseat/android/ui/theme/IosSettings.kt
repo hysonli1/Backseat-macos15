@@ -149,7 +149,7 @@ fun IosSettingsRow(
                 textAlign = TextAlign.End,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1.35f, fill = false),
+                modifier = Modifier.weight(1.35f),
             )
         }
         trailing?.invoke()

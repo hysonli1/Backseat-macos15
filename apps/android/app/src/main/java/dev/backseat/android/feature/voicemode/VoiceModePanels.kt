@@ -49,7 +49,6 @@ import kotlin.math.roundToInt
  */
 @Composable
 internal fun VoiceInfoPanel(
-    gesture: TalkGestureState,
     finishing: Boolean,
     externalRecording: Boolean,
     connected: Boolean,
@@ -62,12 +61,6 @@ internal fun VoiceInfoPanel(
 ) {
     Box(modifier = modifier) {
         when {
-            gesture.pressed -> VoiceCancelZoneVisual(
-                armed = gesture.cancelArmed,
-                progress = gesture.cancelProgress,
-                modifier = Modifier.fillMaxSize(),
-            )
-
             finishing || externalRecording -> VoiceBusyPanel(
                 externalRecording = externalRecording,
                 status = status,

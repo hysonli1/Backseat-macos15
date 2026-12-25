@@ -2,14 +2,14 @@
 
 Android 版 `apps/Phone/VoiceMode.swift`：一屏只有一个核心动作「按住说话」。
 顶部是「切换模式」+ 前台 App，下面是电脑输入框预览、常用键行、大按钮（底部清空 / 发送）。
-状态和回调仍由宿主（ViewModel）传入；输入框预览在页面内按 2 秒间隔只读 `GET /api/input`（说话时暂停）。
+状态和回调仍由宿主（ViewModel）传入；输入框预览空闲时每 2 秒、录音中每 500ms 只读 `GET /api/input`，按住说话时也保持实时可见。
 
 ## 文件
 
 | 文件 | 内容 |
 |---|---|
 | `VoiceModeScreen.kt` | 公开入口 `VoiceModeScreen`；窄屏 / 宽屏布局、顶部状态、`Modifier.talkGesture` 接线、触觉与无障碍语义 |
-| `VoiceModePanels.kt` | 大按钮上方内容区：上滑取消区、发送中/外部录音中、待机时的「电脑输入框」预览卡（读取失败/空/不可读/错误提示） |
+| `VoiceModePanels.kt` | 大按钮上方内容区：发送中/外部录音中、常驻的「电脑输入框」预览卡（读取失败/空/不可读/错误提示）；`VoiceCancelZoneVisual` 仅保留给预览/历史组件 |
 | `VoiceModeVisuals.kt` | 大按钮各视觉状态、自绘图标（麦克风 / ✕ / ✓ / 返回）、录音波形、徽标、虚线圆角框、`formatElapsed` |
 | `VoiceModePreviews.kt` | 8 个 `@Preview`（浅色待机、深色已发送、错误、未连接、未授权、平板宽屏、深浅手势态），不访问网络 |
 
@@ -85,7 +85,7 @@ if (voiceMode) {
 - 全页一个 `rememberTalkGestureState()`：底部大按钮挂 `Modifier.talkGesture(state, enabled, onStart, onEnd, onCancelArmedChanged)`；
   上方内容区只读取 `gesture.pressed / cancelArmed / cancelProgress`。
 - 落指：`HapticFeedbackType.LongPress` → `onStartTalk()`；进入取消区再重震一次，滑回可发送区轻震（`TextHandleMove`）。
-- 上滑达到 `TalkCancelThreshold`（150dp）：上方取消区从虚线卡片变成红底「松开 取消」，进度条 + `已上滑 xx%`；
+- 上滑达到 `TalkCancelThreshold`（150dp）：大按钮本身变成红底「松开 取消」，不再在顶部遮挡输入框预览；
   大按钮同步变成「松开 取消」。滑回按钮会恢复 Holding。
 - 松手：取消区 → `onCancelTalk()`；否则 → `onStopTalk()`。同一手势恰好一次（`detectTalkGesture` 的
   `started / ended` 守卫；系统取消、连接断开、Composable 销毁走 `finally` 的取消分支，也是恰好一次）。
@@ -110,9 +110,9 @@ if (voiceMode) {
 
 ## 布局
 
-- 宽 >= 600dp（平板 / 横屏）：顶部状态 + 左信息区（43%）/ 右大按钮（57%，居中，最大 420dp × 300dp）。
-- 窄屏：顶部状态（退出胶囊 + 连接点 + 前台 App 胶囊[+ 离开电脑模式]）+ 中部信息 / 取消区 +
-  底部大按钮，高度 = 可用高度 × **0.36**，限制在 **220..300dp**；高屏手机不再占近半屏，输入框预览和取消区有更多空间。
+- 宽 >= 600dp（平板 / 横屏）：顶部状态 + 左信息区（43%）/ 右大按钮（57%，居中，最大 420dp × 220dp）。
+- 窄屏：顶部状态（退出胶囊 + 连接点 + 前台 App 胶囊[+ 离开电脑模式]）+ 中部常驻输入框预览 +
+  底部大按钮，高度 = 可用高度 × **0.24**，限制在 **160..200dp**；按钮明显缩小，输入框预览实时可见。
 - 内容区最大宽 1040dp 居中（很大平板不拉伸）。
 
 ## 已知限制
