@@ -27,6 +27,15 @@ enum class ThemeMode(val label: String) {
     }
 }
 
+/** 发送按钮使用的快捷键（与 Mac `/api/key` 的组合键写法一致）。 */
+enum class SendShortcut(val label: String, val key: String) {
+    ENTER("Enter", "enter"),
+    SHIFT_ENTER("Shift+Enter", "shift+enter"),
+    CTRL_ENTER("Ctrl+Enter", "ctrl+enter"),
+    ALT_ENTER("Alt+Enter", "alt+enter"),
+    CMD_ENTER("⌘+Enter", "cmd+enter"),
+}
+
 /** 三指 / 四指轻扫的方向（手指移动的方向，不是页面滚动的方向）。 */
 enum class SwipeDirection { LEFT, RIGHT, UP, DOWN }
 
@@ -73,6 +82,7 @@ enum class MultiFingerAction(val label: String) {
  * @property fourFingerAction 四指轻扫动作，默认 [MultiFingerAction.OFF]（对齐 iOS）。
  * @property targetAppBundle 固定目标 App 的 bundle id；空串 = 跟随 Mac 前台应用（`/api/target` 语义）。
  * @property voiceMode 是否进入极致语音模式；默认开（对齐 iOS），退出/进入时记住上次选择。
+ * @property sendShortcut 所有「发送」按钮使用的快捷键，默认 Enter。
  */
 data class AppSettingsState(
     val themeMode: ThemeMode = AppSettings.DEFAULT_THEME_MODE,
@@ -83,6 +93,7 @@ data class AppSettingsState(
     val fourFingerAction: MultiFingerAction = AppSettings.DEFAULT_FOUR_FINGER_ACTION,
     val targetAppBundle: String = AppSettings.DEFAULT_TARGET_APP_BUNDLE,
     val voiceMode: Boolean = AppSettings.DEFAULT_VOICE_MODE,
+    val sendShortcut: SendShortcut = AppSettings.DEFAULT_SEND_SHORTCUT,
 ) {
     /** 是否跟随 Mac 前台应用（没有固定目标 App）。 */
     val followFrontmostApp: Boolean get() = targetAppBundle.isBlank()
@@ -178,6 +189,9 @@ class AppSettings(
     /** 记住是否使用极致语音模式（默认开）。 */
     fun setVoiceMode(enabled: Boolean) = mutate { it.copy(voiceMode = enabled) }
 
+    /** 设置发送按钮的快捷键并持久化。 */
+    fun setSendShortcut(shortcut: SendShortcut) = mutate { it.copy(sendShortcut = shortcut) }
+
     /** 所有设置恢复默认值并立即持久化。 */
     fun resetToDefaults() = mutate { AppSettingsState() }
 
@@ -214,6 +228,7 @@ class AppSettings(
             .putString(KEY_FOUR_FINGER_ACTION, next.fourFingerAction.name)
             .putString(KEY_TARGET_APP_BUNDLE, next.targetAppBundle)
             .putBoolean(KEY_VOICE_MODE, next.voiceMode)
+            .putString(KEY_SEND_SHORTCUT, next.sendShortcut.name)
             .apply()
     }
 
@@ -238,6 +253,7 @@ class AppSettings(
             fourFingerAction = enumOrDefault(all[KEY_FOUR_FINGER_ACTION], DEFAULT_FOUR_FINGER_ACTION),
             targetAppBundle = (all[KEY_TARGET_APP_BUNDLE] as? String)?.trim().orEmpty(),
             voiceMode = (all[KEY_VOICE_MODE] as? Boolean) ?: DEFAULT_VOICE_MODE,
+            sendShortcut = enumOrDefault(all[KEY_SEND_SHORTCUT], DEFAULT_SEND_SHORTCUT),
         )
     }
 
@@ -253,6 +269,7 @@ class AppSettings(
         const val KEY_FOUR_FINGER_ACTION: String = "four_finger_action"
         const val KEY_TARGET_APP_BUNDLE: String = "target_app_bundle"
         const val KEY_VOICE_MODE: String = "voice_mode"
+        const val KEY_SEND_SHORTCUT: String = "send_shortcut"
 
         /** 默认外观模式：深色（对齐 iOS 实际默认界面）。已保存用户偏好的设备不受影响。 */
         val DEFAULT_THEME_MODE: ThemeMode = ThemeMode.DARK
@@ -279,6 +296,9 @@ class AppSettings(
 
         /** 默认进入极致语音模式；退出/进入时记住上次选择（对齐 iOS @AppStorage("voiceMode")）。 */
         const val DEFAULT_VOICE_MODE: Boolean = true
+
+        /** 默认发送快捷键：Enter（保持原有行为）。 */
+        val DEFAULT_SEND_SHORTCUT: SendShortcut = SendShortcut.ENTER
 
         @Volatile
         private var instance: AppSettings? = null

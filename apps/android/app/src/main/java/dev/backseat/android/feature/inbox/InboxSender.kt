@@ -43,6 +43,8 @@ data class InboxSendAllResult(
 class InboxSender(
     private val api: BackseatApi,
     private val store: InboxStore,
+    /** 每次发送时读取当前发送快捷键（设置变化即时生效；默认 Enter）。 */
+    private val sendKeyProvider: () -> String = { "enter" },
 ) {
     /**
      * 发送单条。`item` 通常是界面上的快照；正文以 `item.text` 为准（会 trim）。
@@ -60,7 +62,7 @@ class InboxSender(
         return try {
             // Mac 端 /api/prompt 成功返回 200 {"ok":true}；非 2xx（空内容/未鉴权/服务异常）会抛
             // ApiException，网络错误/超时也会抛，由这里统一转成可读的失败结果。
-            api.prompt(host, port, token, text, submit = true)
+            api.prompt(host, port, token, text, submit = true, sendKey = sendKeyProvider())
             store.remove(item.id)
             InboxSendResult.Sent
         } catch (e: CancellationException) {

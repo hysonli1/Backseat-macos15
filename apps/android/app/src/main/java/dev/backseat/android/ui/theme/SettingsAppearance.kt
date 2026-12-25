@@ -43,6 +43,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.backseat.android.data.AppSettings
 import dev.backseat.android.data.AppSettingsState
 import dev.backseat.android.data.MultiFingerAction
+import dev.backseat.android.data.SendShortcut
 import dev.backseat.android.data.ThemeMode
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -315,6 +316,45 @@ private fun ActionSelector(
             onSelect = { key ->
                 expanded = false
                 MultiFingerAction.entries.firstOrNull { it.name == key }?.let(onValueChange)
+            },
+            menuWidth = menuWidth,
+            offsetX = offsetX,
+        )
+    }
+}
+
+
+/** iOS 设置行式发送快捷键选择器：Enter / Shift+Enter / Ctrl+Enter / Alt+Enter / ⌘+Enter。 */
+@Composable
+fun SendShortcutSelector(
+    value: SendShortcut,
+    onValueChange: (SendShortcut) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var rowWidthPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val menuWidth = 280.dp
+    val offsetX = with(density) { maxOf(0.dp, rowWidthPx.toDp() - menuWidth) }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .onSizeChanged { rowWidthPx = it.width },
+    ) {
+        IosSettingsRow(
+            title = "发送快捷键",
+            value = value.label,
+            onClick = { expanded = true },
+            chevron = IosRowChevron.Picker,
+        )
+        IosPickerMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            options = SendShortcut.entries.map { IosPickerOption(it.name, it.label) },
+            selectedKey = value.name,
+            onSelect = { key ->
+                expanded = false
+                SendShortcut.entries.firstOrNull { it.name == key }?.let(onValueChange)
             },
             menuWidth = menuWidth,
             offsetX = offsetX,

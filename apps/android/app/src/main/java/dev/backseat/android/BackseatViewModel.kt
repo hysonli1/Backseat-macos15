@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.backseat.android.audio.VoiceSession
+import dev.backseat.android.data.AppSettings
 import dev.backseat.android.data.BackseatApi
 import dev.backseat.android.data.PendingApproval
 import dev.backseat.android.feature.notifications.BackseatNotifications
@@ -56,6 +57,7 @@ data class AppUiState(
 
 class BackseatViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("backseat", Application.MODE_PRIVATE)
+    private val appSettings = AppSettings.get(application)
     val api = BackseatApi()
 
     private val _ui = MutableStateFlow(loadInitialState())
@@ -444,14 +446,17 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    /** 语音模式右下「发送」：在 Mac 上回车提交当前输入框内容（与 iOS 的 press enter 一致）。 */
+    /** 所有「发送」按钮共用的组合键（设置 → 快捷操作 → 发送快捷键）。 */
+    private fun sendKey(): String = appSettings.state.value.sendShortcut.key
+
+    /** 语音模式右下「发送」：按设置中的发送快捷键提交当前输入框内容（默认 Enter，与 iOS 一致）。 */
     fun sendMacInput() {
         val s = _ui.value
         val port = s.port.toIntOrNull() ?: return
         if (s.token.isBlank()) return
         viewModelScope.launch {
             try {
-                api.key(s.host, port, s.token, "enter")
+                api.key(s.host, port, s.token, sendKey())
                 _ui.update { it.copy(error = null, status = "已发送", hasDraft = false) }
             } catch (e: Exception) {
                 _ui.update { it.copy(error = e.message ?: "发送失败") }
@@ -512,7 +517,7 @@ class BackseatViewModel(application: Application) : AndroidViewModel(application
         if (s.token.isBlank() || text.isBlank()) return
         viewModelScope.launch {
             try {
-                api.prompt(s.host, port, s.token, text, submit = true)
+                api.prompt(s.host, port, s.token, text, submit = true, sendKey = sendKey())
                 _ui.update { it.copy(error = null, status = "已发送短语：$text") }
             } catch (e: Exception) {
                 _ui.update { it.copy(error = e.message ?: "发送短语失败") }

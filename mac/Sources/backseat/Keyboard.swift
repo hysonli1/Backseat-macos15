@@ -37,8 +37,8 @@ enum Keyboard {
         return true
     }
 
-    /// 通过剪贴板粘贴文本（支持中文、多行），可选回车发送，之后恢复原剪贴板。
-    static func paste(_ text: String, submit: Bool) {
+    /// 通过剪贴板粘贴文本（支持中文、多行），可选按指定组合键发送，之后恢复原剪贴板。
+    static func paste(_ text: String, submit: Bool, sendKey: String = "enter") {
         let pb = NSPasteboard.general
         let saved = pb.string(forType: .string)
         pb.clearContents()
@@ -46,7 +46,7 @@ enum Keyboard {
         post(9, flags: .maskCommand) // cmd+v
         if submit {
             Thread.sleep(forTimeInterval: 0.35)
-            post(36, flags: [])
+            _ = press(sendKey)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
             guard let saved else { return }

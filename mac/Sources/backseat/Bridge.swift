@@ -158,8 +158,9 @@ final class Bridge: @unchecked Sendable {
             let text = (body["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return res.send(400, json: ["error": "空内容"]) }
             let submit = body["submit"] as? Bool ?? true
+            let sendKey = body["sendKey"] as? String ?? "enter"
             let target = Keyboard.frontAppName
-            DispatchQueue.main.async { _ = Focus.ensureInput(); Keyboard.paste(text, submit: submit) }
+            DispatchQueue.main.async { _ = Focus.ensureInput(); Keyboard.paste(text, submit: submit, sendKey: sendKey) }
             log("输入 → \(target): \(text)")
             res.send(json: ["ok": true, "target": target])
 
@@ -254,6 +255,7 @@ final class Bridge: @unchecked Sendable {
             let body = req.json()
             let text = body["text"] as? String ?? ""
             let submit = body["submit"] as? Bool ?? false
+            let sendKey = body["sendKey"] as? String ?? "enter"
             DispatchQueue.main.async {
                 let note = Focus.ensureInput()
                 if Focus.focusedText() != text {
@@ -261,7 +263,7 @@ final class Bridge: @unchecked Sendable {
                     if text.isEmpty { _ = Keyboard.press("backspace") } else { Keyboard.paste(text, submit: false) }
                 }
                 if submit {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { _ = Keyboard.press("enter") }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { _ = Keyboard.press(sendKey) }
                 }
                 self.log("\(submit ? "发送" : "同步")输入框（\(text.count) 字），\(note)")
             }
@@ -273,7 +275,7 @@ final class Bridge: @unchecked Sendable {
             log("按键 \(key)\(count > 1 ? " ×\(count)" : "") → \(Keyboard.frontAppName)")
             DispatchQueue.main.async {
                 // 编辑输入框的键先确保光标在输入框里
-                if ["enter", "backspace", "cmd+a", "shift+enter", "cmd+enter"].contains(key) { Focus.ensureInput() }
+                if ["enter", "backspace", "cmd+a", "shift+enter", "cmd+enter", "ctrl+enter", "alt+enter"].contains(key) { Focus.ensureInput() }
                 for _ in 0..<count { Keyboard.press(key) }
             }
             res.send(json: ["ok": true])

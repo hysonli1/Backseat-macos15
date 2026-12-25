@@ -173,8 +173,19 @@ class BackseatApi(
         postJson(host, port, "/api/key", token, JSONObject().put("key", key).put("count", count), 6)
     }
 
-    suspend fun prompt(host: String, port: Int, token: String, text: String, submit: Boolean = false) {
-        postJson(host, port, "/api/prompt", token, JSONObject().put("text", text).put("submit", submit), 8)
+    suspend fun prompt(
+        host: String,
+        port: Int,
+        token: String,
+        text: String,
+        submit: Boolean = false,
+        sendKey: String = "enter",
+    ) {
+        postJson(
+            host, port, "/api/prompt", token,
+            JSONObject().put("text", text).put("submit", submit).put("sendKey", sendKey),
+            8,
+        )
     }
 
     suspend fun input(host: String, port: Int, token: String): InputState {
@@ -182,8 +193,19 @@ class BackseatApi(
         return InputState(ok = json.optBoolean("ok"), text = json.optString("text"))
     }
 
-    suspend fun setInput(host: String, port: Int, token: String, text: String, submit: Boolean = false) {
-        postJson(host, port, "/api/input", token, JSONObject().put("text", text).put("submit", submit), 8)
+    suspend fun setInput(
+        host: String,
+        port: Int,
+        token: String,
+        text: String,
+        submit: Boolean = false,
+        sendKey: String = "enter",
+    ) {
+        postJson(
+            host, port, "/api/input", token,
+            JSONObject().put("text", text).put("submit", submit).put("sendKey", sendKey),
+            8,
+        )
     }
 
     suspend fun mouse(host: String, port: Int, token: String, dx: Int, dy: Int) {

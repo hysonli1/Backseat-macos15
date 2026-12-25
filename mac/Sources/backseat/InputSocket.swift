@@ -99,7 +99,7 @@ final class InputSocket: @unchecked Sendable {
         case "key":
             guard let key = m["key"] as? String else { return }
             DispatchQueue.main.async {
-                if ["enter", "backspace", "cmd+a", "shift+enter", "cmd+enter"].contains(key) { Focus.ensureInput() }
+                if ["enter", "backspace", "cmd+a", "shift+enter", "cmd+enter", "ctrl+enter", "alt+enter"].contains(key) { Focus.ensureInput() }
                 Keyboard.press(key)
             }
         default:

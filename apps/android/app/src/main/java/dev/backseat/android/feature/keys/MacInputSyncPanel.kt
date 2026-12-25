@@ -31,11 +31,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.backseat.android.data.AppSettings
 import dev.backseat.android.data.BackseatApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -130,6 +132,8 @@ fun MacInputSyncPanel(
     title: String = "Mac 输入框",
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val appSettings = remember(context.applicationContext) { AppSettings.get(context.applicationContext) }
     val configReady = host.isNotBlank() && token.isNotBlank() && port in 1..65535
     val usable = enabled && configReady
 
@@ -187,7 +191,11 @@ fun MacInputSyncPanel(
         notice = null
         scope.launch {
             try {
-                api.setInput(host, port, token, text, submit = submit)
+                api.setInput(
+                    host, port, token, text,
+                    submit = submit,
+                    sendKey = appSettings.state.value.sendShortcut.key,
+                )
                 when (action) {
                     MacInputAction.WRITE -> {
                         macText = text

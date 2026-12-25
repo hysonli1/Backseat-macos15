@@ -565,3 +565,12 @@ apps/android/app/src/main/java/dev/backseat/android/
   - 输入框轮询去掉 `recording` 跳过，录音中 500ms 刷新（空闲 2s）；真机按住时通过 Mac POST `/api/input` 写入「实时预览测试」，预览卡在按住状态下实时显示，截图 `/private/tmp/voicemode-live-preview.png`。
   - 取消提示改由大按钮自身状态显示（「上滑取消」→ 红底「松开 取消」），不再挡住顶部输入文字。
 - 单测通过。
+
+
+### 第三十五波 发送快捷键设置（2026-12-25 15:37）
+
+- **设置**：新增 `SendShortcut`（Enter / Shift+Enter / Ctrl+Enter / Alt+Enter / ⌘+Enter），默认 Enter；持久化在 `backseat_settings` 的 `send_shortcut`。设置 → 快捷操作 新增「发送快捷键」iOS Picker 行，值右对齐；真机验证 5 个选项、选择 Ctrl+Enter 重启后仍保持，测试后已恢复默认 Enter。
+- **生效范围**：主屏/语音模式发送圆钮（`sendMacInput` → `/api/key`）、快捷短语（`sendPhrase` → `/api/prompt`）、收件箱单条/全部（`InboxSender`）、Mac 输入框发送（`MacInputSyncPanel`）全部读取当前设置。
+- **协议**：Android `BackseatApi.prompt/setInput` 增加 `sendKey`；Mac `/api/prompt`、`/api/input` 读取可选 `sendKey`（缺省 `enter`，兼容 iOS），`Keyboard.paste` 支持指定发送组合键；`/api/key` 与 WebSocket 的 ensureInput 列表补 `ctrl+enter` / `alt+enter`。Mac app 已重建并替换 `/Applications/Backseat.app`、重启连接。
+- **截图**：设置行 `/private/tmp/settings-send-shortcut.png`，选项 `/private/tmp/settings-send-options.png`。
+- **未做**：长按退格连删 + 审批/收件箱/Mac 输入框文案精简仍待用户确认；审批页目前只接 Claude Code PermissionRequest hook，DSH 原生工具审批尚未接入。

@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.backseat.android.data.AppSettings
 import dev.backseat.android.data.BackseatApi
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -97,7 +98,10 @@ fun InboxPanel(
     val context = LocalContext.current
     val appContext = context.applicationContext
     val store = remember(appContext) { InboxStore.get(appContext) }
-    val sender = remember(api, store) { InboxSender(api, store) }
+    val appSettings = remember(appContext) { AppSettings.get(appContext) }
+    val sender = remember(api, store, appSettings) {
+        InboxSender(api, store) { appSettings.state.value.sendShortcut.key }
+    }
     val items by store.items.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val latestConnected = rememberUpdatedState(connected)

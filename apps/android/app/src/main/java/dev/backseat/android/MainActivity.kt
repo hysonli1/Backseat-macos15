@@ -112,6 +112,7 @@ import dev.backseat.android.ui.theme.IosSettingsDivider
 import dev.backseat.android.ui.theme.IosSettingsRow
 import dev.backseat.android.ui.theme.IosSettingsSection
 import dev.backseat.android.ui.theme.IosSettingsSwitchRow
+import dev.backseat.android.ui.theme.SendShortcutSelector
 import dev.backseat.android.ui.theme.SettingsAppearanceSection
 import dev.backseat.android.ui.theme.SettingsControlsSection
 import dev.backseat.android.ui.theme.backseatColors
@@ -1103,6 +1104,7 @@ private fun SettingsTab(
     onShowMicTest: () -> Unit,
 ) {
     val appSettings = rememberAppSettings()
+    val appSettingsState by appSettings.state.collectAsStateWithLifecycle()
     val phraseStore = rememberPhraseStore()
     val phrases by phraseStore.phrases.collectAsStateWithLifecycle()
     var showPhraseEditor by rememberSaveable { mutableStateOf(false) }
@@ -1118,6 +1120,11 @@ private fun SettingsTab(
             SettingsAppearanceSection(settings = appSettings)
 
             IosSettingsSection(title = "快捷操作") {
+                SendShortcutSelector(
+                    value = appSettingsState.sendShortcut,
+                    onValueChange = appSettings::setSendShortcut,
+                )
+                IosSettingsDivider()
                 IosSettingsRow(
                     title = "快捷短语",
                     value = "${phrases.count { it.enabled && it.text.isNotBlank() }} 条显示中",
