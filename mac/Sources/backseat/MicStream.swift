@@ -68,9 +68,11 @@ final class MicStream: @unchecked Sendable {
     /// 启动时记一行日志：语音走哪条路
     var setupNote: String {
         guard Self.voiceIME.flatMap({ Self.inputSource($0.sourceID) }) != nil else { return "语音：Mac 内置识别（没有装语音输入法）" }
-        return virtualMic.deviceID != nil
-            ? "语音：\(Self.imeName)，声音经「\(virtualMic.deviceName)」送给它"
-            : "语音：Mac 内置识别。系统里没有 Backseat Mic 声卡，\(Self.imeName)听不到手机的声音；用安装包安装 Backseat 会一并装上"
+        guard let id = virtualMic.deviceID else {
+            return "语音：Mac 内置识别。系统里没有 Backseat Mic 声卡，\(Self.imeName)听不到手机的声音；用安装包安装 Backseat 会一并装上"
+        }
+        let suffix = LoopbackPlayer.supportsDirectInject(device: id) ? "（直写通道）" : ""
+        return "语音：\(Self.imeName)，声音经「\(virtualMic.deviceName)」送给它\(suffix)"
     }
 
     var preferredEngine: Engine {
@@ -169,18 +171,23 @@ final class MicStream: @unchecked Sendable {
         let blocked = await MainActor.run { Keyboard.blockedReleases }
         if blocked > 0 { audioNote += "，拦下 \(blocked) 次外部对快捷键的松开" }
         // 这时快捷键还按着，输入法如果在用虚拟麦克风，设备应该正被占用
-        if mode == .ime, !virtualMic.isInUse {
+        let micInUse = (mode == .ime) ? virtualMic.isInUse : false
+        if mode == .ime, !micInUse {
             audioNote += "；输入法没有从 \(virtualMic.deviceName) 收音，请把输入法的麦克风设成「自动检测 / 跟随系统」"
         }
-        let (m, pcm, remaining) = queue.sync { () -> (Engine, Data, Double) in
-            (mode, collected, player?.remaining ?? 0)
+        let (m, pcm, remaining, direct) = queue.sync { () -> (Engine, Data, Double, Bool) in
+            (mode, collected, player?.remaining ?? 0, player?.isDirectInject ?? false)
+        }
+        if mode == .ime, direct {
+            audioNote += " [直写通道]"
         }
 
         if m == .ime, let ime = Self.voiceIME {
             if !cancel {
                 // 尾部再补 300ms 静音，确保最后一个字被输入法听完整
                 queue.sync { schedule(Data(count: Int(Self.sampleRate * 0.3) * 2)) }
-                try? await Task.sleep(for: .seconds(remaining + 0.35))
+                let waitSec = micInUse ? (min(remaining, 4.0) + 0.35) : 0.35
+                try? await Task.sleep(for: .seconds(waitSec))
             }
             // 新一轮等收尾超时后已经开始了：快捷键、播放和麦克风都归它，这一轮不能再动
             guard queue.sync(execute: { sessionID == id }) else { return (.ime, nil) }

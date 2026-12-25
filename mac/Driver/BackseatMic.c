@@ -38,6 +38,17 @@ enum {
 // 回环缓冲区长度（帧）。要比任何一次读写、以及读写两端的时间差都长得多；65536 帧约 1.4 秒
 #define kRingFrames         65536
 
+// 自定义属性：绕过 CoreAudio Output 混音器，直接向驱动注入 48 kHz 单声道 Float32 PCM，
+// 避免 Sunshine 等系统音频 Process Tap 的全局 AddMuter 将 Backseat 输出静音。
+#define kBackseatProp_DirectWrite   0x62735772U /* 'bsWr' */
+#define kBackseatProp_DirectRemain  0x6273526DU /* 'bsRm' */
+#define kDirectCapacity             (48000 * 10) /* 10 秒单声道 48 kHz（约 1.92 MB） */
+
+static const AudioServerPlugInCustomPropertyInfo kCustomProperties[] = {
+    { kBackseatProp_DirectWrite,  kAudioServerPlugInCustomPropertyDataTypeCFPropertyList, kAudioServerPlugInCustomPropertyDataTypeNone },
+    { kBackseatProp_DirectRemain, kAudioServerPlugInCustomPropertyDataTypeCFPropertyList, kAudioServerPlugInCustomPropertyDataTypeNone },
+};
+
 // MARK: - 状态
 
 static AudioServerPlugInHostRef gHost = NULL;
@@ -56,6 +67,83 @@ static bool    gOutputActive = true;
 static os_unfair_lock gRingLock = OS_UNFAIR_LOCK_INIT;
 static Float32 gRing[kRingFrames * kChannels];
 static SInt64  gWriteEnd = 0;
+
+// 直写 FIFO：与 gStateLock / gRingLock 完全独立（禁止锁嵌套）
+static os_unfair_lock gDirectLock = OS_UNFAIR_LOCK_INIT;
+static Float32 gDirectBuf[kDirectCapacity];
+static UInt32  gDirectRead = 0;
+static UInt32  gDirectWrite = 0;
+static UInt32  gDirectCount = 0;
+static bool    gDirectActive = false;
+static UInt64  gDirectLastPushHost = 0;
+
+static void DirectClear(void) {
+    os_unfair_lock_lock(&gDirectLock);
+    gDirectRead = 0;
+    gDirectWrite = 0;
+    gDirectCount = 0;
+    gDirectActive = false;
+    gDirectLastPushHost = 0;
+    os_unfair_lock_unlock(&gDirectLock);
+}
+
+static void DirectPush(const Float32 *samples, UInt32 count) {
+    if (samples == NULL || count == 0) return;
+    UInt64 now = mach_absolute_time();
+    os_unfair_lock_lock(&gDirectLock);
+    if (count >= kDirectCapacity) {
+        samples += count - kDirectCapacity;
+        count = kDirectCapacity;
+        gDirectRead = 0;
+        gDirectWrite = 0;
+        gDirectCount = 0;
+    } else if (gDirectCount + count > kDirectCapacity) {
+        UInt32 drop = (gDirectCount + count) - kDirectCapacity;
+        gDirectRead = (gDirectRead + drop) % kDirectCapacity;
+        gDirectCount -= drop;
+    }
+    UInt32 first = kDirectCapacity - gDirectWrite;
+    if (first > count) first = count;
+    memcpy(&gDirectBuf[gDirectWrite], samples, (size_t)first * sizeof(Float32));
+    if (count > first) {
+        memcpy(&gDirectBuf[0], samples + first, (size_t)(count - first) * sizeof(Float32));
+    }
+    gDirectWrite = (gDirectWrite + count) % kDirectCapacity;
+    gDirectCount += count;
+    gDirectActive = true;
+    gDirectLastPushHost = now;
+    os_unfair_lock_unlock(&gDirectLock);
+}
+
+static bool DirectReadStereo(Float32 *stereoOut, UInt32 frames) {
+    os_unfair_lock_lock(&gDirectLock);
+    if (!gDirectActive) {
+        os_unfair_lock_unlock(&gDirectLock);
+        return false;
+    }
+    if (gDirectCount == 0) {
+        UInt64 now = mach_absolute_time();
+        UInt64 staleTicks = (UInt64)(gHostTicksPerFrame * kSampleRate * 10.0);
+        if (staleTicks > 0 && now > gDirectLastPushHost && (now - gDirectLastPushHost) > staleTicks) {
+            gDirectActive = false;
+            os_unfair_lock_unlock(&gDirectLock);
+            return false;
+        }
+    }
+    UInt32 take = frames < gDirectCount ? frames : gDirectCount;
+    for (UInt32 i = 0; i < take; i++) {
+        Float32 s = gDirectBuf[gDirectRead];
+        gDirectRead = (gDirectRead + 1) % kDirectCapacity;
+        stereoOut[i * kChannels] = s;
+        stereoOut[i * kChannels + 1] = s;
+    }
+    gDirectCount -= take;
+    if (take < frames) {
+        memset(&stereoOut[take * kChannels], 0, (size_t)(frames - take) * kBytesPerFrame);
+    }
+    os_unfair_lock_unlock(&gDirectLock);
+    return true;
+}
 
 // MARK: - 接口声明
 
@@ -216,6 +304,8 @@ static Boolean D_HasProperty(AudioServerPlugInDriverRef d, AudioObjectID obj, pi
         case kAudioObjectPropertyControlList: case kAudioDevicePropertyNominalSampleRate:
         case kAudioDevicePropertyAvailableNominalSampleRates: case kAudioDevicePropertyIsHidden:
         case kAudioDevicePropertyZeroTimeStampPeriod: case kAudioDevicePropertyStreams:
+        case kAudioObjectPropertyCustomPropertyInfoList:
+        case kBackseatProp_DirectWrite: case kBackseatProp_DirectRemain:
             return true;
         case kAudioDevicePropertyDeviceCanBeDefaultDevice: case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice:
         case kAudioDevicePropertyLatency: case kAudioDevicePropertySafetyOffset:
@@ -241,7 +331,8 @@ static OSStatus D_IsPropertySettable(AudioServerPlugInDriverRef d, AudioObjectID
     if (out == NULL) return kAudioHardwareIllegalOperationError;
     if (!D_HasProperty(d, obj, pid, a)) return kAudioHardwareUnknownPropertyError;
     *out = false;
-    if (obj == kObjectID_Device && a->mSelector == kAudioDevicePropertyNominalSampleRate) *out = true;
+    if (obj == kObjectID_Device && (a->mSelector == kAudioDevicePropertyNominalSampleRate
+                                    || a->mSelector == kBackseatProp_DirectWrite)) *out = true;
     if (IsStream(obj)) {
         switch (a->mSelector) {
         case kAudioStreamPropertyIsActive: case kAudioStreamPropertyVirtualFormat: case kAudioStreamPropertyPhysicalFormat:
@@ -294,6 +385,12 @@ static OSStatus D_GetPropertyDataSize(AudioServerPlugInDriverRef d, AudioObjectI
         *outSize = sizeof(AudioStreamBasicDescription); break;
     case kAudioStreamPropertyAvailableVirtualFormats: case kAudioStreamPropertyAvailablePhysicalFormats:
         *outSize = sizeof(AudioStreamRangedDescription); break;
+    case kAudioObjectPropertyCustomPropertyInfoList:
+        *outSize = (UInt32)sizeof(kCustomProperties); break;
+    case kBackseatProp_DirectWrite:
+        *outSize = (UInt32)sizeof(CFDataRef); break;
+    case kBackseatProp_DirectRemain:
+        *outSize = (UInt32)sizeof(CFNumberRef); break;
     default:
         // 其余都是一个 UInt32
         *outSize = sizeof(UInt32); break;
@@ -397,6 +494,29 @@ static OSStatus D_GetPropertyData(AudioServerPlugInDriverRef d, AudioObjectID ob
             *outDataSize = size;
             return kAudioHardwareNoError;
         }
+        case kAudioObjectPropertyCustomPropertyInfoList: {
+            UInt32 count = (UInt32)(sizeof(kCustomProperties) / sizeof(AudioServerPlugInCustomPropertyInfo));
+            UInt32 room = inDataSize / (UInt32)sizeof(AudioServerPlugInCustomPropertyInfo);
+            if (count > room) count = room;
+            if (count > 0) memcpy(outData, kCustomProperties, (size_t)count * sizeof(AudioServerPlugInCustomPropertyInfo));
+            *outDataSize = count * (UInt32)sizeof(AudioServerPlugInCustomPropertyInfo);
+            return kAudioHardwareNoError;
+        }
+        case kBackseatProp_DirectWrite: {
+            if (inDataSize < sizeof(CFDataRef)) return kAudioHardwareBadPropertySizeError;
+            *((CFDataRef *)outData) = CFDataCreate(kCFAllocatorDefault, NULL, 0);
+            *outDataSize = sizeof(CFDataRef);
+            return kAudioHardwareNoError;
+        }
+        case kBackseatProp_DirectRemain: {
+            if (inDataSize < sizeof(CFNumberRef)) return kAudioHardwareBadPropertySizeError;
+            os_unfair_lock_lock(&gDirectLock);
+            SInt64 rem = gDirectActive ? (SInt64)gDirectCount : 0;
+            os_unfair_lock_unlock(&gDirectLock);
+            *((CFNumberRef *)outData) = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &rem);
+            *outDataSize = sizeof(CFNumberRef);
+            return kAudioHardwareNoError;
+        }
         }
     }
 
@@ -444,6 +564,20 @@ static OSStatus D_SetPropertyData(AudioServerPlugInDriverRef d, AudioObjectID ob
         // 只有 48 kHz 一种，设成它就是什么都不用做
         if (inDataSize != sizeof(Float64)) return kAudioHardwareBadPropertySizeError;
         return *((const Float64 *)inData) == kSampleRate ? kAudioHardwareNoError : kAudioHardwareIllegalOperationError;
+    }
+    if (obj == kObjectID_Device && a->mSelector == kBackseatProp_DirectWrite) {
+        if (inDataSize != sizeof(CFPropertyListRef)) return kAudioHardwareBadPropertySizeError;
+        CFTypeRef cfObj = *((const CFTypeRef *)inData);
+        if (cfObj == NULL || CFGetTypeID(cfObj) != CFDataGetTypeID()) return kAudioHardwareIllegalOperationError;
+        CFDataRef data = (CFDataRef)cfObj;
+        CFIndex byteLen = CFDataGetLength(data);
+        if (byteLen == 0) {
+            DirectClear();
+            return kAudioHardwareNoError;
+        }
+        if ((byteLen % (CFIndex)sizeof(Float32)) != 0) return kAudioHardwareBadPropertySizeError;
+        DirectPush((const Float32 *)CFDataGetBytePtr(data), (UInt32)(byteLen / (CFIndex)sizeof(Float32)));
+        return kAudioHardwareNoError;
     }
     if (IsStream(obj)) {
         switch (a->mSelector) {
@@ -567,6 +701,7 @@ static OSStatus D_DoIOOperation(AudioServerPlugInDriverRef d, AudioObjectID dev,
         if (end > gWriteEnd) gWriteEnd = end;
         os_unfair_lock_unlock(&gRingLock);
     } else if (operation == kAudioServerPlugInIOOperationReadInput) {
+        if (DirectReadStereo(buffer, frames)) return kAudioHardwareNoError;
         // 输入端：读最近一次已经写入的回环数据（gWriteEnd 之前的 frames 帧）。
         // 不能直接用 mInputTime 去索引：回环设备的输入客户端和输出客户端是独立的 IO 线程，
         // 输入经常先于同一周期的输出运行，此时 mInputTime 指向尚未写入的位置，会读到全静音。

@@ -7,6 +7,28 @@ import os
 /// 之后排进去的声音一个都播不出去（第一轮碰巧赶在通知前播上了，后面几轮就全没声）。
 /// 直接挂 IOProc 不受默认设备和配置变更的影响。
 final class LoopbackPlayer: @unchecked Sendable {
+    private static let directWriteSelector: AudioObjectPropertySelector = 0x62735772 // 'bsWr'
+    private static let directRemainSelector: AudioObjectPropertySelector = 0x6273526D // 'bsRm'
+    private static let directChunkFrames = 16_384 // 每次 IPC 最多 64 KB（约 341ms @ 48kHz）
+
+    static func supportsDirectInject(device: AudioDeviceID) -> Bool {
+        var writeAddr = AudioObjectPropertyAddress(
+            mSelector: directWriteSelector,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var remainAddr = AudioObjectPropertyAddress(
+            mSelector: directRemainSelector,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var settable: DarwinBoolean = false
+        let hasWrite = AudioObjectHasProperty(device, &writeAddr)
+            && AudioObjectIsPropertySettable(device, &writeAddr, &settable) == noErr
+            && settable.boolValue
+        return hasWrite && AudioObjectHasProperty(device, &remainAddr)
+    }
+
     private struct State {
         var samples: [Float] = []   // 设备采样率的单声道样本
         var read = 0
@@ -18,6 +40,10 @@ final class LoopbackPlayer: @unchecked Sendable {
     private var prev: Float = 0     // 上一个输入样本，线性插值用（仅在 MicStream 串行 queue 上访问）
     private var phase: Double = 0
     private var procID: AudioDeviceIOProcID?
+    private var useDirectInject: Bool
+    private var directRunning = false
+
+    var isDirectInject: Bool { useDirectInject && directRunning }
 
     init(device: AudioDeviceID) {
         self.device = device
@@ -28,9 +54,53 @@ final class LoopbackPlayer: @unchecked Sendable {
         var size = UInt32(MemoryLayout<Float64>.size)
         AudioObjectGetPropertyData(device, &addr, 0, nil, &size, &r)
         rate = r > 0 ? r : 48_000
+        useDirectInject = Self.supportsDirectInject(device: device)
+    }
+
+    private func writeDirectData(_ data: Data) -> OSStatus {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: Self.directWriteSelector,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let cfData: CFData = data as CFData
+        return withExtendedLifetime(cfData) {
+            var raw = Unmanaged.passUnretained(cfData)
+            return withUnsafePointer(to: &raw) { ptr in
+                AudioObjectSetPropertyData(
+                    device, &addr, 0, nil,
+                    UInt32(MemoryLayout<Unmanaged<CFData>>.size),
+                    ptr
+                )
+            }
+        }
+    }
+
+    private func readDirectRemainingFrames() -> Int64 {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: Self.directRemainSelector,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var raw: Unmanaged<CFTypeRef>? = nil
+        var size = UInt32(MemoryLayout<Unmanaged<CFTypeRef>?>.size)
+        let st = withUnsafeMutablePointer(to: &raw) { ptr in
+            AudioObjectGetPropertyData(device, &addr, 0, nil, &size, ptr)
+        }
+        guard st == noErr, let unmanaged = raw else { return 0 }
+        let cfObj = unmanaged.takeRetainedValue()
+        guard let num = cfObj as? NSNumber else { return 0 }
+        return max(0, num.int64Value)
     }
 
     func start() throws {
+        if useDirectInject {
+            if writeDirectData(Data()) == noErr {
+                directRunning = true
+                return
+            }
+            useDirectInject = false
+        }
         var id: AudioDeviceIOProcID?
         let st = AudioDeviceCreateIOProcIDWithBlock(&id, device, nil) { [state] _, _, _, output, _ in
             let list = UnsafeMutableAudioBufferListPointer(output)
@@ -57,6 +127,11 @@ final class LoopbackPlayer: @unchecked Sendable {
     }
 
     func stop() {
+        if directRunning {
+            directRunning = false
+            _ = writeDirectData(Data())
+            return
+        }
         guard let id = procID else { return }
         procID = nil
         AudioDeviceStop(device, id)
@@ -81,6 +156,21 @@ final class LoopbackPlayer: @unchecked Sendable {
                 prev = x
             }
         }
+        if useDirectInject && directRunning {
+            let count = resampled.count
+            var offset = 0
+            while offset < count {
+                let end = min(offset + Self.directChunkFrames, count)
+                let chunk = resampled[offset..<end].withUnsafeBufferPointer { buf in
+                    Data(buffer: buf)
+                }
+                if writeDirectData(chunk) != noErr {
+                    break
+                }
+                offset = end
+            }
+            return
+        }
         state.withLock { s in
             if s.read >= s.samples.count {
                 s.samples.removeAll(keepingCapacity: true)
@@ -95,6 +185,9 @@ final class LoopbackPlayer: @unchecked Sendable {
 
     /// 还没播出去的秒数
     var remaining: Double {
-        state.withLock { Double($0.samples.count - $0.read) / rate }
+        if useDirectInject && directRunning {
+            return Double(readDirectRemainingFrames()) / rate
+        }
+        return state.withLock { Double($0.samples.count - $0.read) / rate }
     }
 }
