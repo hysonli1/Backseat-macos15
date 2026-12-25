@@ -4,9 +4,9 @@ import ApplicationServices
 /// 向当前前台 App 注入按键 / 文本。需要「辅助功能」权限。
 enum Keyboard {
     static let keyCodes: [String: CGKeyCode] = [
-        "enter": 36, "esc": 53, "tab": 48, "space": 49, "backspace": 51,
+        "enter": 36, "esc": 53, "tab": 48, "space": 49, "backspace": 51, "delete": 117,
         "up": 126, "down": 125, "left": 123, "right": 124,
-        "1": 18, "2": 19, "3": 20, "4": 21, "y": 16, "n": 45, "a": 0, "c": 8, "v": 9, "[": 33, "]": 30, "d": 2, "f11": 103,
+        "1": 18, "2": 19, "3": 20, "4": 21, "y": 16, "n": 45, "a": 0, "c": 8, "v": 9, "z": 6, "[": 33, "]": 30, "d": 2, "f11": 103,
     ]
 
     static func isTrusted(prompt: Bool) -> Bool {

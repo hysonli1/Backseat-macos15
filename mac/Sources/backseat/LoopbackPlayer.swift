@@ -10,13 +10,13 @@ final class LoopbackPlayer: @unchecked Sendable {
     private struct State {
         var samples: [Float] = []   // 设备采样率的单声道样本
         var read = 0
-        var prev: Float = 0         // 上一个输入样本，线性插值用
-        var phase: Double = 0
     }
 
     private let device: AudioDeviceID
     private let rate: Double
     private let state = OSAllocatedUnfairLock(initialState: State())
+    private var prev: Float = 0     // 上一个输入样本，线性插值用（仅在 MicStream 串行 queue 上访问）
+    private var phase: Double = 0
     private var procID: AudioDeviceIOProcID?
 
     init(device: AudioDeviceID) {
@@ -65,23 +65,31 @@ final class LoopbackPlayer: @unchecked Sendable {
 
     /// 排一段 16kHz 单声道 Int16 小端 PCM，线性插值到设备采样率
     func schedule(_ pcm: Data) {
+        let inCount = pcm.count / MemoryLayout<Int16>.size
+        guard inCount > 0 else { return }
         let step = 16_000 / rate
+        var resampled: [Float] = []
+        resampled.reserveCapacity(Int(Double(inCount) * (rate / 16_000.0)) + 4)
+        pcm.withUnsafeBytes { raw in
+            for v in raw.bindMemory(to: Int16.self) {
+                let x = Float(Int16(littleEndian: v)) / 32768
+                while phase < 1 {
+                    resampled.append(prev + (x - prev) * Float(phase))
+                    phase += step
+                }
+                phase -= 1
+                prev = x
+            }
+        }
         state.withLock { s in
-            if s.read > 0 {
+            if s.read >= s.samples.count {
+                s.samples.removeAll(keepingCapacity: true)
+                s.read = 0
+            } else if s.read >= 4096 {
                 s.samples.removeFirst(s.read)
                 s.read = 0
             }
-            pcm.withUnsafeBytes { raw in
-                for v in raw.bindMemory(to: Int16.self) {
-                    let x = Float(Int16(littleEndian: v)) / 32768
-                    while s.phase < 1 {
-                        s.samples.append(s.prev + (x - s.prev) * Float(s.phase))
-                        s.phase += step
-                    }
-                    s.phase -= 1
-                    s.prev = x
-                }
-            }
+            s.samples.append(contentsOf: resampled)
         }
     }
 

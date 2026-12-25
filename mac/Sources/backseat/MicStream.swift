@@ -46,6 +46,9 @@ final class MicStream: @unchecked Sendable {
     private var statLate = 0
     private(set) var audioNote = ""
     private var baseline: String?
+    /// 最近几轮成功上屏前的输入框快照（只在主线程访问），供 /api/input/undo 精准撤回单段。
+    private var undoHistory: [String?] = []
+    private static let maxUndoHistory = 12
 
     // MARK: - 环境检测
 
@@ -95,7 +98,12 @@ final class MicStream: @unchecked Sendable {
             pendingChunks = [:]
             collected = Data()
             mode = preferredEngine
-            guard mode == .ime, let ime = Self.voiceIME, let loopback = virtualMic.deviceID else { return mode }
+            guard mode == .ime, let ime = Self.voiceIME, let loopback = virtualMic.deviceID else {
+                DispatchQueue.main.sync {
+                    baseline = Focus.focusedText()
+                }
+                return mode
+            }
 
             // 系统默认麦克风切到回环声卡，输入法从它收音
             virtualMic.takeOverInput()
@@ -196,7 +204,15 @@ final class MicStream: @unchecked Sendable {
             } else if submit {
                 // 输入法松开后还要一点时间出最终结果
                 try? await Task.sleep(for: .seconds(1.2))
-                await MainActor.run { _ = Keyboard.press("enter") }
+                await MainActor.run {
+                    self.clearUndoHistory()
+                    _ = Keyboard.press("enter")
+                }
+            } else {
+                let roundBaseline = baseline
+                await MainActor.run {
+                    self.pushUndoBaseline(roundBaseline)
+                }
             }
             restoreSource()
             return (.ime, nil)
@@ -206,8 +222,61 @@ final class MicStream: @unchecked Sendable {
         guard !cancel, pcm.count > 3200 else { return (.apple, nil) }
         let text = try? await Transcriber.transcribe(Self.wav(pcm), ext: "wav")
         guard let text, !text.isEmpty else { return (.apple, "") }
-        await MainActor.run { Focus.ensureInput(); Keyboard.paste(text, submit: submit) }
+        let roundBaseline = baseline
+        await MainActor.run {
+            Focus.ensureInput()
+            if submit {
+                self.clearUndoHistory()
+            } else {
+                self.pushUndoBaseline(roundBaseline)
+            }
+            Keyboard.paste(text, submit: submit)
+        }
         return (.apple, text)
+    }
+
+    // MARK: - 分段撤回（仅撤回最后一轮，绝不整框清空）
+
+    @MainActor
+    private func pushUndoBaseline(_ value: String?) {
+        undoHistory.append(value)
+        if undoHistory.count > Self.maxUndoHistory {
+            undoHistory.removeFirst(undoHistory.count - Self.maxUndoHistory)
+        }
+    }
+
+    @MainActor
+    func clearUndoHistory() {
+        undoHistory.removeAll()
+    }
+
+    @MainActor
+    func undoLastRound() -> (ok: Bool, mode: String, note: String) {
+        _ = Focus.ensureInput()
+        let before: String? = undoHistory.isEmpty ? nil : undoHistory.removeLast()
+        if let before, let after = Focus.focusedText() {
+            // 有的输入框（Claude）空的时候读出来是一个换行符，不能算成原有的字
+            let target = (before == "\n") ? "" : before
+            if after == target {
+                return (true, "noop", "已恢复到本轮前状态")
+            }
+            if after.hasPrefix(target) && after.count > target.count {
+                let n = after.count - target.count
+                if n <= 80 {
+                    for _ in 0..<n { _ = Keyboard.press("backspace") }
+                } else {
+                    _ = Keyboard.press("cmd+a")
+                    if target.isEmpty { _ = Keyboard.press("backspace") } else { Keyboard.paste(target, submit: false) }
+                }
+                return (true, "baseline", "已撤回本段（删除 \(n) 字）")
+            }
+            _ = Keyboard.press("cmd+a")
+            if target.isEmpty { _ = Keyboard.press("backspace") } else { Keyboard.paste(target, submit: false) }
+            return (true, "restore", "已恢复到本轮录音前内容")
+        }
+        // AX 不可读或没有基线快照时，安全退化为 ⌘Z，绝不执行 Cmd+A 清空全文。
+        _ = Keyboard.press("cmd+z")
+        return (true, "cmd+z", "无法读取输入框，已发送 ⌘Z 撤销上一步")
     }
 
     // MARK: - 内部

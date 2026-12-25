@@ -32,6 +32,8 @@ final class Bridge: @unchecked Sendable {
     private let token: String
     private let mic = MicStream()
     var voiceNote: String { mic.setupNote }
+    /// 输入框内容或光标可能变化时触发，用于通知 WebSocket 实时推送（InputWatcher）。
+    var onInputMutated: ((TimeInterval) -> Void)?
     private var seq = 0
     private var events: [Event] = []
     private var approvals: [Approval] = []
@@ -160,7 +162,11 @@ final class Bridge: @unchecked Sendable {
             let submit = body["submit"] as? Bool ?? true
             let sendKey = body["sendKey"] as? String ?? "enter"
             let target = Keyboard.frontAppName
-            DispatchQueue.main.async { _ = Focus.ensureInput(); Keyboard.paste(text, submit: submit, sendKey: sendKey) }
+            DispatchQueue.main.async {
+                _ = Focus.ensureInput()
+                Keyboard.paste(text, submit: submit, sendKey: sendKey)
+                self.onInputMutated?(submit ? 0.42 : 0.10)
+            }
             log("输入 → \(target): \(text)")
             res.send(json: ["ok": true, "target": target])
 
@@ -207,6 +213,10 @@ final class Bridge: @unchecked Sendable {
                     return res.send(422, json: ["error": "没听清，再说一次"])
                 }
                 res.send(json: ["ok": true, "engine": engine.rawValue, "text": text ?? "", "target": target])
+                self.onInputMutated?(0.15)
+                if engine == .ime && !cancel {
+                    self.onInputMutated?(0.65)
+                }
             }
 
         case ("POST", "/api/scroll"):
@@ -247,8 +257,13 @@ final class Bridge: @unchecked Sendable {
 
         case ("GET", "/api/input"):
             // 读出当前输入框的全部文字（手机松手后预览用）
-            let text = DispatchQueue.main.sync { Focus.focusedText() }
-            res.send(json: ["ok": text != nil, "text": text ?? ""])
+            let snap = DispatchQueue.main.sync { Focus.inputSnapshot() }
+            if req.query["debug"] == "1" {
+                let diag = DispatchQueue.main.sync { Focus.cursorDiagnostics() }
+                res.send(json: ["ok": snap.ok, "text": snap.text, "cursor": snap.cursor, "diag": diag])
+            } else {
+                res.send(json: ["ok": snap.ok, "text": snap.text, "cursor": snap.cursor])
+            }
 
         case ("POST", "/api/input"):
             // 用手机上改好的文字替换输入框内容；submit = true 时随后回车发送
@@ -256,18 +271,57 @@ final class Bridge: @unchecked Sendable {
             let text = body["text"] as? String ?? ""
             let submit = body["submit"] as? Bool ?? false
             let sendKey = body["sendKey"] as? String ?? "enter"
+            let cursor = body["cursor"] as? Int
             DispatchQueue.main.async {
                 let note = Focus.ensureInput()
-                if Focus.focusedText() != text {
+                let changed = Focus.focusedText() != text
+                if changed {
                     _ = Keyboard.press("cmd+a")
                     if text.isEmpty { _ = Keyboard.press("backspace") } else { Keyboard.paste(text, submit: false) }
                 }
+                if text.isEmpty || submit {
+                    self.mic.clearUndoHistory()
+                }
                 if submit {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { _ = Keyboard.press(sendKey) }
+                } else if let cursor {
+                    if changed {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                            _ = Focus.positionCursor(cursor, totalLength: text.utf16.count, alreadyAtEnd: true)
+                        }
+                    } else {
+                        _ = Focus.positionCursor(cursor, totalLength: text.utf16.count, alreadyAtEnd: false)
+                    }
                 }
+                self.onInputMutated?(submit ? 0.42 : 0.18)
                 self.log("\(submit ? "发送" : "同步")输入框（\(text.count) 字），\(note)")
             }
             res.send(json: ["ok": true])
+
+        case ("POST", "/api/input/cursor"):
+            let body = req.json()
+            let offset = body["offset"] as? Int ?? -1
+            let length = body["length"] as? Int
+            if offset < 0 {
+                res.send(400, json: ["error": "invalid cursor offset"])
+            } else {
+                let mode = DispatchQueue.main.sync { () -> String in
+                    _ = Focus.ensureInput()
+                    let total = length ?? (Focus.focusedText()?.utf16.count ?? offset)
+                    return Focus.positionCursor(offset, totalLength: total, alreadyAtEnd: false)
+                }
+                self.onInputMutated?(0.03)
+                log("移动光标 → \(offset) [\(mode)]")
+                res.send(json: ["ok": true, "mode": mode])
+            }
+
+        case ("POST", "/api/input/undo"):
+            Task { @MainActor in
+                let result = self.mic.undoLastRound()
+                self.onInputMutated?(0.08)
+                self.log("撤回本段 [\(result.mode)]：\(result.note)")
+                res.send(json: ["ok": result.ok, "mode": result.mode, "note": result.note])
+            }
 
         case ("POST", "/api/key"):
             let key = req.json()["key"] as? String ?? ""
@@ -275,8 +329,10 @@ final class Bridge: @unchecked Sendable {
             log("按键 \(key)\(count > 1 ? " ×\(count)" : "") → \(Keyboard.frontAppName)")
             DispatchQueue.main.async {
                 // 编辑输入框的键先确保光标在输入框里
-                if ["enter", "backspace", "cmd+a", "shift+enter", "cmd+enter", "ctrl+enter", "alt+enter"].contains(key) { Focus.ensureInput() }
+                if ["enter", "backspace", "delete", "cmd+a", "cmd+z", "shift+enter", "cmd+enter", "ctrl+enter", "alt+enter"].contains(key) { Focus.ensureInput() }
+                if ["enter", "cmd+enter", "ctrl+enter", "alt+enter"].contains(key) { self.mic.clearUndoHistory() }
                 for _ in 0..<count { Keyboard.press(key) }
+                self.onInputMutated?(0.05)
             }
             res.send(json: ["ok": true])
 
@@ -386,7 +442,11 @@ final class Bridge: @unchecked Sendable {
     private func bump() { seq += 1; flush() }
 
     /// 电脑上的输入框内容被回车发出去了
-    func inputSubmitted() { queue.async { self.submits += 1; self.bump() } }
+    func inputSubmitted() {
+        DispatchQueue.main.async { self.mic.clearUndoHistory() }
+        queue.async { self.submits += 1; self.bump() }
+        onInputMutated?(0.05)
+    }
 
     private func flush() {
         let ws = waiters
